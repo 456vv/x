@@ -896,7 +896,6 @@ type HTTPManager struct {
 }
 
 func NewHTTPManager(sm *manager_io.StreamManager, poll *manager_io.PollManager) *HTTPManager {
-	// 先建 hm 再注册 destructor，才能在 drop 时回收 headers/body 子句柄
 	hm := &HTTPManager{
 		Fields:      NewFieldsManager(),
 		Streams:     sm,
@@ -909,6 +908,7 @@ func NewHTTPManager(sm *manager_io.StreamManager, poll *manager_io.PollManager) 
 		if resource == nil {
 			return
 		}
+		resource.Close()
 		if h, hdr := resource.TakeHeadersHandleForDrop(); h != 0 {
 			hm.Fields.RemoveIf(h, func(cur Fields) bool { return SameFields(cur, hdr) })
 		}
@@ -918,7 +918,6 @@ func NewHTTPManager(sm *manager_io.StreamManager, poll *manager_io.PollManager) 
 				return cur != nil && pw != nil && cur.BodyWriter == pw
 			})
 		}
-		resource.Close()
 	})
 	hm.Futures = witgo.NewResourceManager[*FutureIncomingResponse](func(resource *FutureIncomingResponse) {
 		if resource == nil {
@@ -928,11 +927,9 @@ func NewHTTPManager(sm *manager_io.StreamManager, poll *manager_io.PollManager) 
 			resource.Cancel()
 			resource.Cancel = nil // Clear/Remove 二次路径不要重复观察 Cancel
 		}
-		// 取消后必须等到 Do 结束再关 Body，否则与 executeRequest 赋值 Result 竞态
 		if resource.Pollable != nil {
 			resource.Pollable.Block()
 		}
-		// 用 CAS 与 get() 争用 Body 所有权，避免 double-close
 		if !resource.Consumed.CompareAndSwap(false, true) {
 			return
 		}
@@ -979,13 +976,11 @@ func NewHTTPManager(sm *manager_io.StreamManager, poll *manager_io.PollManager) 
 		if resource == nil {
 			return
 		}
+		resource.Close()
 		h, st := resource.TakeOutputStreamHandleForDrop()
-		// 先 CloseWithError(pw) 再 Flush，会把未写出的缓冲写成 broken pipe。
-		// 先停 output-stream（DontCloseWriter 时会 BlockingFlush），再标记 body 不完整。
 		if h != 0 && sm != nil {
 			sm.RemoveIf(h, func(cur *manager_io.Stream) bool { return cur != nil && cur == st })
 		}
-		resource.Close()
 	})
 
 	hm.FutureTrailers = witgo.NewResourceManager[*FutureTrailers](nil)
@@ -998,6 +993,7 @@ func NewHTTPManager(sm *manager_io.StreamManager, poll *manager_io.PollManager) 
 		if resource == nil {
 			return
 		}
+		resource.Close()
 		if h, hdr := resource.TakeHeadersHandleForDrop(); h != 0 {
 			hm.Fields.RemoveIf(h, func(cur Fields) bool { return SameFields(cur, hdr) })
 		}
@@ -1007,18 +1003,16 @@ func NewHTTPManager(sm *manager_io.StreamManager, poll *manager_io.PollManager) 
 				return cur != nil && pw != nil && cur.BodyWriter == pw
 			})
 		}
-		resource.Close()
 	})
 	hm.IncomingBodies = witgo.NewResourceManager[*IncomingBody](func(resource *IncomingBody) {
 		if resource == nil {
 			return
 		}
+		resource.Close()
 		h, st := resource.TakeStreamHandleForDrop()
-		// 先关底层 Body 再 Remove 流，后台 Read 更容易 use-after-close。
 		if h != 0 && sm != nil {
 			sm.RemoveIf(h, func(cur *manager_io.Stream) bool { return cur != nil && cur == st })
 		}
-		resource.Close()
 	})
 	return hm
 }

@@ -245,8 +245,6 @@ func (arw *AsyncReadWrapper) Close() error {
 	var closeErr error
 	arw.once.Do(func() {
 		arw.mutex.Lock()
-		// 必须先标结束并 close(done)，run 在 Read 返回后看到 closed 不再入队。
-		// 原先先关 reader 再 close(done)，迟到的成功 Read 会往已关闭流塞数据。
 		if arw.err == nil {
 			arw.err = io.EOF
 		}
@@ -262,21 +260,26 @@ func (arw *AsyncReadWrapper) Close() error {
 		}
 		arw.mutex.Unlock()
 
-		var clearer deadlineReadSetter
 		if arw.closeUnderlying {
 			if c, ok := arw.reader.(io.Closer); ok {
 				closeErr = c.Close()
 			}
-		} else if sd, ok := arw.reader.(deadlineReadSetter); ok {
-			// DontCloseReader 时 Conn.Read 不会因 close(done) 返回；用过去 deadline 唤醒 run
-			sd.SetReadDeadline(time.Now())
-			clearer = sd
+			<-arw.exited
+			return
 		}
-		// 关闭底层 reader 后等待 run 退出，避免 use-after-close
-		<-arw.exited
-		if clearer != nil {
-			// TCP 仍由 socket 持有，必须清 deadline，否则后续读立刻超时
-			clearer.SetReadDeadline(time.Time{})
+		if sd, ok := arw.reader.(deadlineReadSetter); ok {
+			sd.SetReadDeadline(time.Now())
+			<-arw.exited
+			sd.SetReadDeadline(time.Time{})
+			return
+		}
+		select {
+		case <-arw.exited:
+		case <-time.After(time.Second):
+			if c, ok := arw.reader.(io.Closer); ok {
+				closeErr = c.Close()
+			}
+			<-arw.exited
 		}
 	})
 	return closeErr
@@ -636,21 +639,26 @@ func (aww *AsyncWriteWrapper) closeInternal() error {
 		aww.ready.SetReady()
 		aww.mutex.Unlock()
 
-		// 必须先关底层 writer 才能打断阻塞 Write。若先 <-exited 再 Close，对端不读时会死锁。
-		// 关完后再等 run 退出，避免 Close 返回后仍并发 Write。
-		var clearer deadlineWriteSetter
 		if aww.closeUnderlying {
 			if c, ok := aww.writer.(io.Closer); ok {
 				closeErr = c.Close()
 			}
-		} else if sd, ok := aww.writer.(deadlineWriteSetter); ok {
-			// DontCloseWriter 时阻塞 Write 不会因 close(done) 返回
-			_ = sd.SetWriteDeadline(time.Now())
-			clearer = sd
+			<-aww.exited
+			return
 		}
-		<-aww.exited
-		if clearer != nil {
-			_ = clearer.SetWriteDeadline(time.Time{})
+		if sd, ok := aww.writer.(deadlineWriteSetter); ok {
+			_ = sd.SetWriteDeadline(time.Now())
+			<-aww.exited
+			_ = sd.SetWriteDeadline(time.Time{})
+			return
+		}
+		select {
+		case <-aww.exited:
+		case <-time.After(time.Second):
+			if c, ok := aww.writer.(io.Closer); ok {
+				closeErr = c.Close()
+			}
+			<-aww.exited
 		}
 	})
 	return closeErr

@@ -82,25 +82,23 @@ func (i *tcpImpl) listenTCP(sock *sockets.TCPSocket) error {
 	}
 	nfd, err := unix.Dup(sock.Fd)
 	if err != nil {
-		// listen 已经生效。这里再返回错误的话，DoListen 不会进入 Listening，但内核队列已经存在。
-		// acceptTCP 在 Listener 为空时会改走原始 fd。
-		return nil
+		return err
 	}
 	unix.CloseOnExec(nfd) // Dup 默认可继承，fork/exec 会把 listener 漏给子进程。
 	file := os.NewFile(uintptr(nfd), "")
 	if file == nil {
 		unix.Close(nfd)
-		return nil
+		return syscall.EINVAL
 	}
 	ln, err := net.FileListener(file)
 	file.Close() // FileListener 已再 dup；关 file 不关 listener
 	if err != nil {
-		return nil
+		return err
 	}
 	tl, ok := ln.(*net.TCPListener)
 	if !ok {
 		ln.Close()
-		return nil
+		return syscall.EINVAL
 	}
 	sock.Listener = tl
 	return nil

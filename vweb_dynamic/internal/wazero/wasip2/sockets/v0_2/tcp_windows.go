@@ -69,11 +69,10 @@ func (i *tcpImpl) listenTCP(sock *sockets.TCPSocket) error {
 	var nfd windows.Handle
 	p := windows.CurrentProcess()
 	if err := windows.DuplicateHandle(p, windows.Handle(sock.Fd), p, &nfd, 0, false, windows.DUPLICATE_SAME_ACCESS); err != nil {
-		return nil
+		return err
 	}
 	file := os.NewFile(uintptr(nfd), "")
 	if file == nil {
-		// NewFile 失败必须 Closesocket(nfd)，否则泄漏 SOCKET。
 		windows.Closesocket(nfd)
 		return syscall.EINVAL
 	}
