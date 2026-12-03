@@ -100,18 +100,10 @@ type _github_com_456vv_vweb_v3_Cookier struct {
 func (W _github_com_456vv_vweb_v3_Cookier) Add(name string, value string, path string, domain string, maxAge int, secure bool, only bool, sameSite http.SameSite) {
 	W.WAdd(name, value, path, domain, maxAge, secure, only, sameSite)
 }
-func (W _github_com_456vv_vweb_v3_Cookier) Del(name string) {
-	W.WDel(name)
-}
-func (W _github_com_456vv_vweb_v3_Cookier) Get(name string) string {
-	return W.WGet(name)
-}
-func (W _github_com_456vv_vweb_v3_Cookier) ReadAll() map[string]string {
-	return W.WReadAll()
-}
-func (W _github_com_456vv_vweb_v3_Cookier) RemoveAll() {
-	W.WRemoveAll()
-}
+func (W _github_com_456vv_vweb_v3_Cookier) Del(name string)            { W.WDel(name) }
+func (W _github_com_456vv_vweb_v3_Cookier) Get(name string) string     { return W.WGet(name) }
+func (W _github_com_456vv_vweb_v3_Cookier) ReadAll() map[string]string { return W.WReadAll() }
+func (W _github_com_456vv_vweb_v3_Cookier) RemoveAll()                 { W.WRemoveAll() }
 
 // _github_com_456vv_vweb_v3_DotContexter is an interface wrapper for DotContexter type
 type _github_com_456vv_vweb_v3_DotContexter struct {
@@ -120,12 +112,8 @@ type _github_com_456vv_vweb_v3_DotContexter struct {
 	WWithContext func(ctx context.Context)
 }
 
-func (W _github_com_456vv_vweb_v3_DotContexter) Context() context.Context {
-	return W.WContext()
-}
-func (W _github_com_456vv_vweb_v3_DotContexter) WithContext(ctx context.Context) {
-	W.WWithContext(ctx)
-}
+func (W _github_com_456vv_vweb_v3_DotContexter) Context() context.Context        { return W.WContext() }
+func (W _github_com_456vv_vweb_v3_DotContexter) WithContext(ctx context.Context) { W.WWithContext(ctx) }
 
 // _github_com_456vv_vweb_v3_Doter is an interface wrapper for Doter type
 type _github_com_456vv_vweb_v3_Doter struct {
@@ -145,45 +133,25 @@ type _github_com_456vv_vweb_v3_Doter struct {
 	WWithContext      func(ctx context.Context)
 }
 
-func (W _github_com_456vv_vweb_v3_Doter) Context() context.Context {
-	return W.WContext()
-}
-func (W _github_com_456vv_vweb_v3_Doter) Cookie() vweb.Cookier {
-	return W.WCookie()
-}
+func (W _github_com_456vv_vweb_v3_Doter) Context() context.Context { return W.WContext() }
+func (W _github_com_456vv_vweb_v3_Doter) Cookie() vweb.Cookier     { return W.WCookie() }
 func (W _github_com_456vv_vweb_v3_Doter) Defer(call any, args ...any) error {
 	return W.WDefer(call, args...)
 }
-func (W _github_com_456vv_vweb_v3_Doter) Global() vweb.Globaler {
-	return W.WGlobal()
-}
-func (W _github_com_456vv_vweb_v3_Doter) Header() http.Header {
-	return W.WHeader()
-}
-func (W _github_com_456vv_vweb_v3_Doter) Request() *http.Request {
-	return W.WRequest()
-}
+func (W _github_com_456vv_vweb_v3_Doter) Global() vweb.Globaler  { return W.WGlobal() }
+func (W _github_com_456vv_vweb_v3_Doter) Header() http.Header    { return W.WHeader() }
+func (W _github_com_456vv_vweb_v3_Doter) Request() *http.Request { return W.WRequest() }
 func (W _github_com_456vv_vweb_v3_Doter) RequestLimitSize(l int64) *http.Request {
 	return W.WRequestLimitSize(l)
 }
-func (W _github_com_456vv_vweb_v3_Doter) Response() vweb.Responser {
-	return W.WResponse()
-}
-func (W _github_com_456vv_vweb_v3_Doter) RootDir(path string) string {
-	return W.WRootDir(path)
-}
+func (W _github_com_456vv_vweb_v3_Doter) Response() vweb.Responser   { return W.WResponse() }
+func (W _github_com_456vv_vweb_v3_Doter) RootDir(path string) string { return W.WRootDir(path) }
 func (W _github_com_456vv_vweb_v3_Doter) SaveStatic(path string) (wr io.WriteCloser, err error) {
 	return W.WSaveStatic(path)
 }
-func (W _github_com_456vv_vweb_v3_Doter) Session() vweb.Sessioner {
-	return W.WSession()
-}
-func (W _github_com_456vv_vweb_v3_Doter) Swap() *vmap.Map {
-	return W.WSwap()
-}
-func (W _github_com_456vv_vweb_v3_Doter) WithContext(ctx context.Context) {
-	W.WWithContext(ctx)
-}
+func (W _github_com_456vv_vweb_v3_Doter) Session() vweb.Sessioner         { return W.WSession() }
+func (W _github_com_456vv_vweb_v3_Doter) Swap() *vmap.Map                 { return W.WSwap() }
+func (W _github_com_456vv_vweb_v3_Doter) WithContext(ctx context.Context) { W.WWithContext(ctx) }
 
 // _github_com_456vv_vweb_v3_DynamicTemplater is an interface wrapper for DynamicTemplater type
 type _github_com_456vv_vweb_v3_DynamicTemplater struct {
@@ -194,9 +162,7 @@ type _github_com_456vv_vweb_v3_DynamicTemplater struct {
 	WSetPath func(root string, page string)
 }
 
-func (W _github_com_456vv_vweb_v3_DynamicTemplater) Close() error {
-	return W.WClose()
-}
+func (W _github_com_456vv_vweb_v3_DynamicTemplater) Close() error { return W.WClose() }
 func (W _github_com_456vv_vweb_v3_DynamicTemplater) Execute(name string, out io.Writer, dot ...any) error {
 	return W.WExecute(name, out, dot...)
 }
@@ -222,36 +188,20 @@ type _github_com_456vv_vweb_v3_Globaler struct {
 	WTTL            func(key any) (time.Duration, bool)
 }
 
-func (W _github_com_456vv_vweb_v3_Globaler) Del(key any) {
-	W.WDel(key)
-}
-func (W _github_com_456vv_vweb_v3_Globaler) Get(key any) any {
-	return W.WGet(key)
-}
-func (W _github_com_456vv_vweb_v3_Globaler) GetHas(key any) (val any, ok bool) {
-	return W.WGetHas(key)
-}
-func (W _github_com_456vv_vweb_v3_Globaler) Has(key any) bool {
-	return W.WHas(key)
-}
-func (W _github_com_456vv_vweb_v3_Globaler) Range(f func(key any, value any) bool) {
-	W.WRange(f)
-}
-func (W _github_com_456vv_vweb_v3_Globaler) Reset() {
-	W.WReset()
-}
-func (W _github_com_456vv_vweb_v3_Globaler) Set(key any, val any) {
-	W.WSet(key, val)
-}
+func (W _github_com_456vv_vweb_v3_Globaler) Del(key any)                           { W.WDel(key) }
+func (W _github_com_456vv_vweb_v3_Globaler) Get(key any) any                       { return W.WGet(key) }
+func (W _github_com_456vv_vweb_v3_Globaler) GetHas(key any) (val any, ok bool)     { return W.WGetHas(key) }
+func (W _github_com_456vv_vweb_v3_Globaler) Has(key any) bool                      { return W.WHas(key) }
+func (W _github_com_456vv_vweb_v3_Globaler) Range(f func(key any, value any) bool) { W.WRange(f) }
+func (W _github_com_456vv_vweb_v3_Globaler) Reset()                                { W.WReset() }
+func (W _github_com_456vv_vweb_v3_Globaler) Set(key any, val any)                  { W.WSet(key, val) }
 func (W _github_com_456vv_vweb_v3_Globaler) SetExpired(key any, d time.Duration) {
 	W.WSetExpired(key, d)
 }
 func (W _github_com_456vv_vweb_v3_Globaler) SetExpiredCall(key any, d time.Duration, f func(any)) {
 	W.WSetExpiredCall(key, d, f)
 }
-func (W _github_com_456vv_vweb_v3_Globaler) TTL(key any) (time.Duration, bool) {
-	return W.WTTL(key)
-}
+func (W _github_com_456vv_vweb_v3_Globaler) TTL(key any) (time.Duration, bool) { return W.WTTL(key) }
 
 // _github_com_456vv_vweb_v3_PluginHTTP is an interface wrapper for PluginHTTP type
 type _github_com_456vv_vweb_v3_PluginHTTP struct {
@@ -264,12 +214,8 @@ type _github_com_456vv_vweb_v3_PluginHTTP struct {
 	WType                 func() vweb.PluginType
 }
 
-func (W _github_com_456vv_vweb_v3_PluginHTTP) CancelRequest(req *http.Request) {
-	W.WCancelRequest(req)
-}
-func (W _github_com_456vv_vweb_v3_PluginHTTP) CloseIdleConnections() {
-	W.WCloseIdleConnections()
-}
+func (W _github_com_456vv_vweb_v3_PluginHTTP) CancelRequest(req *http.Request) { W.WCancelRequest(req) }
+func (W _github_com_456vv_vweb_v3_PluginHTTP) CloseIdleConnections()           { W.WCloseIdleConnections() }
 func (W _github_com_456vv_vweb_v3_PluginHTTP) RegisterProtocol(scheme string, rt http.RoundTripper) {
 	W.WRegisterProtocol(scheme, rt)
 }
@@ -279,9 +225,7 @@ func (W _github_com_456vv_vweb_v3_PluginHTTP) RoundTrip(r *http.Request) (resp *
 func (W _github_com_456vv_vweb_v3_PluginHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	W.WServeHTTP(w, r)
 }
-func (W _github_com_456vv_vweb_v3_PluginHTTP) Type() vweb.PluginType {
-	return W.WType()
-}
+func (W _github_com_456vv_vweb_v3_PluginHTTP) Type() vweb.PluginType { return W.WType() }
 
 // _github_com_456vv_vweb_v3_PluginRPC is an interface wrapper for PluginRPC type
 type _github_com_456vv_vweb_v3_PluginRPC struct {
@@ -296,18 +240,10 @@ type _github_com_456vv_vweb_v3_PluginRPC struct {
 func (W _github_com_456vv_vweb_v3_PluginRPC) Call(name string, arg any, reply any) error {
 	return W.WCall(name, arg, reply)
 }
-func (W _github_com_456vv_vweb_v3_PluginRPC) Close() error {
-	return W.WClose()
-}
-func (W _github_com_456vv_vweb_v3_PluginRPC) Discard() error {
-	return W.WDiscard()
-}
-func (W _github_com_456vv_vweb_v3_PluginRPC) Register(value any) {
-	W.WRegister(value)
-}
-func (W _github_com_456vv_vweb_v3_PluginRPC) Type() vweb.PluginType {
-	return W.WType()
-}
+func (W _github_com_456vv_vweb_v3_PluginRPC) Close() error          { return W.WClose() }
+func (W _github_com_456vv_vweb_v3_PluginRPC) Discard() error        { return W.WDiscard() }
+func (W _github_com_456vv_vweb_v3_PluginRPC) Register(value any)    { W.WRegister(value) }
+func (W _github_com_456vv_vweb_v3_PluginRPC) Type() vweb.PluginType { return W.WType() }
 
 // _github_com_456vv_vweb_v3_Pluginer is an interface wrapper for Pluginer type
 type _github_com_456vv_vweb_v3_Pluginer struct {
@@ -338,15 +274,9 @@ type _github_com_456vv_vweb_v3_Responser struct {
 	WWriteString func(a0 string) (int, error)
 }
 
-func (W _github_com_456vv_vweb_v3_Responser) Error(a0 string, a1 int) {
-	W.WError(a0, a1)
-}
-func (W _github_com_456vv_vweb_v3_Responser) Flush() {
-	W.WFlush()
-}
-func (W _github_com_456vv_vweb_v3_Responser) Header() http.Header {
-	return W.WHeader()
-}
+func (W _github_com_456vv_vweb_v3_Responser) Error(a0 string, a1 int) { W.WError(a0, a1) }
+func (W _github_com_456vv_vweb_v3_Responser) Flush()                  { W.WFlush() }
+func (W _github_com_456vv_vweb_v3_Responser) Header() http.Header     { return W.WHeader() }
 func (W _github_com_456vv_vweb_v3_Responser) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return W.WHijack()
 }
@@ -356,15 +286,9 @@ func (W _github_com_456vv_vweb_v3_Responser) Push(target string, opts *http.Push
 func (W _github_com_456vv_vweb_v3_Responser) ReadFrom(a0 io.Reader) (int64, error) {
 	return W.WReadFrom(a0)
 }
-func (W _github_com_456vv_vweb_v3_Responser) Redirect(a0 string, a1 int) {
-	W.WRedirect(a0, a1)
-}
-func (W _github_com_456vv_vweb_v3_Responser) Write(a0 []byte) (int, error) {
-	return W.WWrite(a0)
-}
-func (W _github_com_456vv_vweb_v3_Responser) WriteHeader(a0 int) {
-	W.WWriteHeader(a0)
-}
+func (W _github_com_456vv_vweb_v3_Responser) Redirect(a0 string, a1 int)   { W.WRedirect(a0, a1) }
+func (W _github_com_456vv_vweb_v3_Responser) Write(a0 []byte) (int, error) { return W.WWrite(a0) }
+func (W _github_com_456vv_vweb_v3_Responser) WriteHeader(a0 int)           { W.WWriteHeader(a0) }
 func (W _github_com_456vv_vweb_v3_Responser) WriteString(a0 string) (int, error) {
 	return W.WWriteString(a0)
 }
@@ -407,36 +331,20 @@ type _github_com_456vv_vweb_v3_Sessioner struct {
 func (W _github_com_456vv_vweb_v3_Sessioner) Defer(call any, args ...any) error {
 	return W.WDefer(call, args...)
 }
-func (W _github_com_456vv_vweb_v3_Sessioner) Del(key any) {
-	W.WDel(key)
-}
-func (W _github_com_456vv_vweb_v3_Sessioner) Dels(keys []any) {
-	W.WDels(keys)
-}
-func (W _github_com_456vv_vweb_v3_Sessioner) Get(key any) any {
-	return W.WGet(key)
-}
+func (W _github_com_456vv_vweb_v3_Sessioner) Del(key any)     { W.WDel(key) }
+func (W _github_com_456vv_vweb_v3_Sessioner) Dels(keys []any) { W.WDels(keys) }
+func (W _github_com_456vv_vweb_v3_Sessioner) Get(key any) any { return W.WGet(key) }
 func (W _github_com_456vv_vweb_v3_Sessioner) GetHas(key any) (val any, ok bool) {
 	return W.WGetHas(key)
 }
-func (W _github_com_456vv_vweb_v3_Sessioner) Has(key any) bool {
-	return W.WHas(key)
-}
-func (W _github_com_456vv_vweb_v3_Sessioner) Reset() {
-	W.WReset()
-}
-func (W _github_com_456vv_vweb_v3_Sessioner) Set(key any, val any) {
-	W.WSet(key, val)
-}
+func (W _github_com_456vv_vweb_v3_Sessioner) Has(key any) bool     { return W.WHas(key) }
+func (W _github_com_456vv_vweb_v3_Sessioner) Reset()               { W.WReset() }
+func (W _github_com_456vv_vweb_v3_Sessioner) Set(key any, val any) { W.WSet(key, val) }
 func (W _github_com_456vv_vweb_v3_Sessioner) SetExpired(key any, d time.Duration) {
 	W.WSetExpired(key, d)
 }
 func (W _github_com_456vv_vweb_v3_Sessioner) SetExpiredCall(key any, d time.Duration, f func(any)) {
 	W.WSetExpiredCall(key, d, f)
 }
-func (W _github_com_456vv_vweb_v3_Sessioner) TTL(key any) (time.Duration, bool) {
-	return W.WTTL(key)
-}
-func (W _github_com_456vv_vweb_v3_Sessioner) Token() string {
-	return W.WToken()
-}
+func (W _github_com_456vv_vweb_v3_Sessioner) TTL(key any) (time.Duration, bool) { return W.WTTL(key) }
+func (W _github_com_456vv_vweb_v3_Sessioner) Token() string                     { return W.WToken() }

@@ -21,7 +21,8 @@ func init() {
 		Deps: map[string]string{
 			"context":                        "context",
 			"errors":                         "errors",
-			"github.com/456vv/vconn":         "vconn",
+			"fmt":                            "fmt",
+			"github.com/456vv/vconn/v2":      "vconn",
 			"github.com/456vv/vconnpool/v3":  "vconnpool",
 			"github.com/libp2p/go-reuseport": "reuseport",
 			"io":                             "io",
@@ -29,6 +30,7 @@ func init() {
 			"strings":                        "strings",
 			"sync":                           "sync",
 			"sync/atomic":                    "atomic",
+			"syscall":                        "syscall",
 			"time":                           "time",
 		},
 		Interfaces: map[string]reflect.Type{},

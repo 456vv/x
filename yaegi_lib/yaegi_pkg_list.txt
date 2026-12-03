@@ -2,7 +2,7 @@ github.com/456vv/verifycode
 github.com/456vv/vmap/v2
 github.com/456vv/vconnpool/v3
 github.com/456vv/vforward/v2
-github.com/456vv/vconn
+github.com/456vv/vconn/v2
 github.com/456vv/vbody/v2
 github.com/456vv/vcipher
 github.com/456vv/vweb/v3
@@ -15,4 +15,4 @@ github.com/456vv/x/ticker
 github.com/tidwall/gjson
 github.com/tidwall/sjson
 gopkg.in/yaml.v3
-github.com/pelletier/go-toml
+github.com/pelletier/go-toml/v2

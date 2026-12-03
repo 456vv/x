@@ -16,21 +16,26 @@ import (
 func init() {
 	Symbols["github.com/456vv/vconnpool/v3/vconnpool"] = map[string]reflect.Value{
 		// function, constant and variable definitions
-		"ErrConnAlreadyExists": reflect.ValueOf(&vconnpool.ErrConnAlreadyExists).Elem(),
-		"ErrConnClose":         reflect.ValueOf(&vconnpool.ErrConnClose).Elem(),
-		"ErrConnIdleMax":       reflect.ValueOf(&vconnpool.ErrConnIdleMax).Elem(),
-		"ErrConnNotAvailable":  reflect.ValueOf(&vconnpool.ErrConnNotAvailable).Elem(),
-		"ErrConnPoolClosed":    reflect.ValueOf(&vconnpool.ErrConnPoolClosed).Elem(),
-		"ErrConnPoolMax":       reflect.ValueOf(&vconnpool.ErrConnPoolMax).Elem(),
-		"ErrConnRAWRead":       reflect.ValueOf(&vconnpool.ErrConnRAWRead).Elem(),
-		"PriorityContextKey":   reflect.ValueOf(&vconnpool.PriorityContextKey).Elem(),
-		"ResolveAddr":          reflect.ValueOf(vconnpool.ResolveAddr),
+		"ErrConnIdleMax":      reflect.ValueOf(&vconnpool.ErrConnIdleMax).Elem(),
+		"ErrConnNotAvailable": reflect.ValueOf(&vconnpool.ErrConnNotAvailable).Elem(),
+		"ErrConnPoolClosed":   reflect.ValueOf(&vconnpool.ErrConnPoolClosed).Elem(),
+		"ErrConnPoolMax":      reflect.ValueOf(&vconnpool.ErrConnPoolMax).Elem(),
+		"ErrConnRAWRead":      reflect.ValueOf(&vconnpool.ErrConnRAWRead).Elem(),
+		"New":                 reflect.ValueOf(vconnpool.New),
+		"PoolConnContextKey":  reflect.ValueOf(&vconnpool.PoolConnContextKey).Elem(),
+		"ResolveAddr":         reflect.ValueOf(vconnpool.ResolveAddr),
+		"WaitContextDone":     reflect.ValueOf(vconnpool.WaitContextDone),
+		"WaitErrOther":        reflect.ValueOf(vconnpool.WaitErrOther),
+		"WaitPoolClosed":      reflect.ValueOf(vconnpool.WaitPoolClosed),
+		"WaitSatisfied":       reflect.ValueOf(vconnpool.WaitSatisfied),
 
 		// type definitions
-		"Addr":   reflect.ValueOf((*vconnpool.Addr)(nil)),
-		"Conn":   reflect.ValueOf((*vconnpool.Conn)(nil)),
-		"Dialer": reflect.ValueOf((*vconnpool.Dialer)(nil)),
-		"Pool":   reflect.ValueOf((*vconnpool.Pool)(nil)),
+		"Addr":       reflect.ValueOf((*vconnpool.Addr)(nil)),
+		"Config":     reflect.ValueOf((*vconnpool.Config)(nil)),
+		"Conn":       reflect.ValueOf((*vconnpool.Conn)(nil)),
+		"Dialer":     reflect.ValueOf((*vconnpool.Dialer)(nil)),
+		"Pool":       reflect.ValueOf((*vconnpool.Pool)(nil)),
+		"WaitStatus": reflect.ValueOf((*vconnpool.WaitStatus)(nil)),
 
 		// interface wrapper definitions
 		"_Conn":   reflect.ValueOf((*_github_com_456vv_vconnpool_v3_Conn)(nil)),
@@ -45,7 +50,7 @@ type _github_com_456vv_vconnpool_v3_Conn struct {
 	WDiscard          func()
 	WIsReuseConn      func() bool
 	WLocalAddr        func() net.Addr
-	WRawConn          func() net.Conn
+	WRawConn          func() (net.Conn, error)
 	WRead             func(b []byte) (n int, err error)
 	WRemoteAddr       func() net.Addr
 	WSetDeadline      func(t time.Time) error
@@ -54,39 +59,21 @@ type _github_com_456vv_vconnpool_v3_Conn struct {
 	WWrite            func(b []byte) (n int, err error)
 }
 
-func (W _github_com_456vv_vconnpool_v3_Conn) Close() error {
-	return W.WClose()
-}
-func (W _github_com_456vv_vconnpool_v3_Conn) Discard() {
-	W.WDiscard()
-}
-func (W _github_com_456vv_vconnpool_v3_Conn) IsReuseConn() bool {
-	return W.WIsReuseConn()
-}
-func (W _github_com_456vv_vconnpool_v3_Conn) LocalAddr() net.Addr {
-	return W.WLocalAddr()
-}
-func (W _github_com_456vv_vconnpool_v3_Conn) RawConn() net.Conn {
-	return W.WRawConn()
-}
-func (W _github_com_456vv_vconnpool_v3_Conn) Read(b []byte) (n int, err error) {
-	return W.WRead(b)
-}
-func (W _github_com_456vv_vconnpool_v3_Conn) RemoteAddr() net.Addr {
-	return W.WRemoteAddr()
-}
-func (W _github_com_456vv_vconnpool_v3_Conn) SetDeadline(t time.Time) error {
-	return W.WSetDeadline(t)
-}
+func (W _github_com_456vv_vconnpool_v3_Conn) Close() error                     { return W.WClose() }
+func (W _github_com_456vv_vconnpool_v3_Conn) Discard()                         { W.WDiscard() }
+func (W _github_com_456vv_vconnpool_v3_Conn) IsReuseConn() bool                { return W.WIsReuseConn() }
+func (W _github_com_456vv_vconnpool_v3_Conn) LocalAddr() net.Addr              { return W.WLocalAddr() }
+func (W _github_com_456vv_vconnpool_v3_Conn) RawConn() (net.Conn, error)       { return W.WRawConn() }
+func (W _github_com_456vv_vconnpool_v3_Conn) Read(b []byte) (n int, err error) { return W.WRead(b) }
+func (W _github_com_456vv_vconnpool_v3_Conn) RemoteAddr() net.Addr             { return W.WRemoteAddr() }
+func (W _github_com_456vv_vconnpool_v3_Conn) SetDeadline(t time.Time) error    { return W.WSetDeadline(t) }
 func (W _github_com_456vv_vconnpool_v3_Conn) SetReadDeadline(t time.Time) error {
 	return W.WSetReadDeadline(t)
 }
 func (W _github_com_456vv_vconnpool_v3_Conn) SetWriteDeadline(t time.Time) error {
 	return W.WSetWriteDeadline(t)
 }
-func (W _github_com_456vv_vconnpool_v3_Conn) Write(b []byte) (n int, err error) {
-	return W.WWrite(b)
-}
+func (W _github_com_456vv_vconnpool_v3_Conn) Write(b []byte) (n int, err error) { return W.WWrite(b) }
 
 // _github_com_456vv_vconnpool_v3_Dialer is an interface wrapper for Dialer type
 type _github_com_456vv_vconnpool_v3_Dialer struct {

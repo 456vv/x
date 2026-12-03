@@ -35,9 +35,5 @@ type _github_com_456vv_x_db_Rower struct {
 	WScan  func(dest ...interface{}) error
 }
 
-func (W _github_com_456vv_x_db_Rower) Err() error {
-	return W.WErr()
-}
-func (W _github_com_456vv_x_db_Rower) Scan(dest ...interface{}) error {
-	return W.WScan(dest...)
-}
+func (W _github_com_456vv_x_db_Rower) Err() error                     { return W.WErr() }
+func (W _github_com_456vv_x_db_Rower) Scan(dest ...interface{}) error { return W.WScan(dest...) }
