@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"text/template"
 
 	"github.com/456vv/vweb/v3"
@@ -26,6 +27,7 @@ type Template struct {
 
 	fileName string
 	t        *template.Template
+	mu       sync.RWMutex
 }
 
 func (T *Template) ParseText(name, content string) error {
@@ -46,16 +48,18 @@ func (T *Template) ParseFile(path string) error {
 }
 
 func (T *Template) SetPath(root, page string) {
+	T.mu.Lock()
+	defer T.mu.Unlock()
+
 	T.rootPath = root
 	T.pagePath = page
 	T.fileName = filepath.Base(page)
 }
 
-func (T *Template) SetEntryName(name string) {
-	T.entryName = name
-}
-
 func (T *Template) Parse(r io.Reader) error {
+	T.mu.Lock()
+	defer T.mu.Unlock()
+
 	buf := bytes.NewBuffer(nil)
 	if _, err := buf.ReadFrom(r); err != nil {
 		return err // 显式处理 ReadFrom 错误，避免静默失败
@@ -85,13 +89,41 @@ func (T *Template) Parse(r io.Reader) error {
 	return err
 }
 
-func (T *Template) Execute(out io.Writer, in any) error {
+func (T *Template) Execute(name string, out io.Writer, in ...any) error {
+	var ctx context.Context
+	if len(in) > 0 {
+		if dot, ok := in[0].(vweb.DotContexter); ok {
+			ctx = dot.Context()
+		}
+	}
+	return T.ExecuteContext(ctx, name, out, in)
+}
+
+func (T *Template) ExecuteContext(ctx context.Context, name string, out io.Writer, in ...any) error {
+	if out == nil {
+		return errors.New("out writer is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+
+	T.mu.RLock()
+	defer T.mu.RUnlock()
+
 	if T.t == nil {
 		return errTemplateNotParse
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	// 执行模板
-	if tdot, ok := in.(vweb.DotContexter); ok {
-		tdot.WithContext(context.WithValue(tdot.Context(), "Template", &TemplateExtend{Template: T.t}))
+	if len(in) > 0 {
+		if dot, ok := in[0].(vweb.DotContexter); ok {
+			dot.WithContext(context.WithValue(ctx, "Template", &TemplateExtend{Template: T.t}))
+		}
 	}
 	return T.t.ExecuteTemplate(out, T.fileName, in)
 }

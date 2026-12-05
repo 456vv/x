@@ -151,7 +151,7 @@ func Test_TemplateExtend_NewFunc(t *testing.T) {
 	buf := bytes.NewBuffer(nil)
 	in := new(vweb.Dot)
 
-	err = shdt.Execute(buf, in)
+	err = shdt.Execute("", buf, in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func Test_TemplateExtend_Call(t *testing.T) {
 	buf := bytes.NewBuffer(nil)
 	in := new(vweb.Dot)
 
-	if err := shdt.Execute(buf, in); err != nil {
+	if err := shdt.Execute("", buf, in); err != nil {
 		t.Fatal(err)
 	}
 	result := strings.ReplaceAll(buf.String(), "\n", "")

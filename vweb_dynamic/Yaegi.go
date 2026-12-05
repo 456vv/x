@@ -2,6 +2,8 @@ package vweb_dynamic
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -12,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/456vv/vweb/v3"
 	"github.com/456vv/x/yaegi_lib"
 	"github.com/traefik/yaegi/interp"
 	"github.com/traefik/yaegi/stdlib"
@@ -39,7 +42,7 @@ type Yaegi struct {
 	pagePath  string // 当前页面文件路径
 	entryName string // 默认入口函数名
 	inited    bool
-	m         sync.Mutex
+	m         sync.RWMutex
 	mainFunc  map[string]reflect.Value // 入口函数缓存（与当前 interpreRef 对应）
 
 	// interpreRef 原子保存当前解释器快照；Execute 在入口处 Load 一次并全程持有，
@@ -87,6 +90,9 @@ func (T *Yaegi) ParseFile(p string) error {
 
 // SetPath 设置根目录与当前页面路径
 func (T *Yaegi) SetPath(root, page string) {
+	T.m.Lock()
+	defer T.m.Unlock()
+
 	T.rootPath = root
 	T.pagePath = page
 }
@@ -149,13 +155,18 @@ func (T *Yaegi) parse(src []byte) error {
 	}
 
 	// 加载额外的文件
-	dir := filepath.Dir(T.pagePath)
+	T.m.Lock()
+	defer T.m.Unlock()
+
+	rootPath := T.rootPath
+	pagePath := T.pagePath
+	dir := filepath.Dir(pagePath)
 	for _, f := range th.File {
 		var p string
 		if path.IsAbs(f) {
-			p = filepath.Join(T.rootPath, f)
+			p = filepath.Join(rootPath, f)
 		} else {
-			p = filepath.Join(T.rootPath, dir, f)
+			p = filepath.Join(rootPath, dir, f)
 		}
 		p = filepath.Clean(p)
 		if _, err = interpre.EvalPath(p); err != nil {
@@ -168,13 +179,10 @@ func (T *Yaegi) parse(src []byte) error {
 		return err
 	}
 
-	T.m.Lock()
 	T.entryName = th.EntryName
 	// 切换解释器快照并让旧 mainFunc 缓存作废：
 	// 缓存项与旧解释器强绑定，必须整体替换，避免 Execute 在新快照下复用旧入口函数。
 	T.interpreRef.Store(interpre)
-	T.mainFunc = make(map[string]reflect.Value)
-	T.m.Unlock()
 	return nil
 }
 
@@ -184,7 +192,29 @@ func (T *Yaegi) parse(src []byte) error {
 //
 // 执行期间持有 interpreRef 的一次快照，Parse/Close 并发切换解释器不会影响本次调用；
 // 旧解释器由本地 mainFunc 的闭包引用保持存活，直到本次调用结束。
-func (T *Yaegi) Execute(entryName string, out io.Writer, in ...any) (err error) {
+func (T *Yaegi) Execute(name string, out io.Writer, in ...any) (err error) {
+	var ctx context.Context
+	if len(in) > 0 {
+		if dot, ok := in[0].(vweb.DotContexter); ok {
+			ctx = dot.Context()
+		}
+	}
+	return T.ExecuteContext(ctx, name, out, in...)
+}
+
+func (T *Yaegi) ExecuteContext(ctx context.Context, name string, out io.Writer, in ...any) (err error) {
+	if out == nil {
+		return errors.New("out writer is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+
+	T.init()
+
 	// 快照解释器：把"解释器生命周期"从互斥锁保护中解耦，
 	// 后续 Parse/Close 通过 Store 覆盖引用不影响本 goroutine 已持有的旧快照。
 	interpre := T.interpreRef.Load()
@@ -192,24 +222,24 @@ func (T *Yaegi) Execute(entryName string, out io.Writer, in ...any) (err error) 
 		return errTemplateNotParse
 	}
 
-	T.m.Lock()
-	entryName = entryname(T.entryName, entryName)
-	mainFunc, ok := T.mainFunc[entryName]
+	T.m.RLock()
+	name = entryname(T.entryName, name)
+	mainFunc, ok := T.mainFunc[name]
+	T.m.RUnlock()
+
 	if !ok {
-		mainFunc, err = interpre.Eval(entryName)
+		T.m.Lock()
+		mainFunc, err = interpre.EvalWithContext(ctx, name)
 		if err != nil {
 			T.m.Unlock()
 			return err
 		}
-		if T.mainFunc == nil {
-			T.mainFunc = make(map[string]reflect.Value)
-		}
-		T.mainFunc[entryName] = mainFunc
+		T.mainFunc[name] = mainFunc
+		T.m.Unlock()
 	}
-	T.m.Unlock()
 
 	if mainFunc.Kind() != reflect.Func {
-		return fmt.Errorf("yaegi: entry %q is not a function", entryName)
+		return fmt.Errorf("yaegi: entry %q is not a function", name)
 	}
 
 	retn, err := call(mainFunc, in...)
@@ -254,7 +284,7 @@ func (T *Yaegi) Execute(entryName string, out io.Writer, in ...any) (err error) 
 		}
 	default:
 		// 无法识别的类型仅记录日志，不中断
-		log.Printf("yaegi call %s returned unrecognized data type(%s)\n", entryName, reflect.TypeOf(rv).String())
+		log.Printf("yaegi call %s returned unrecognized data type(%s)\n", name, reflect.TypeOf(rv).String())
 	}
 	return err
 }

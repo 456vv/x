@@ -2,6 +2,8 @@ package vweb_dynamic
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"go/ast"
 	"io"
@@ -13,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/456vv/vweb/v3"
 	_ "github.com/456vv/x/igop_lib"
 	"github.com/goplus/ixgo"
 	_ "github.com/goplus/ixgo/pkg"                 // 加入默认包
@@ -31,7 +34,6 @@ type ixgoRuntime struct {
 	ctx       *ixgo.Context
 	mainPkg   *ssa.Package
 	entryName string
-	execMu    sync.Mutex
 }
 
 // Ixgo 动态页面执行引擎（基于 ixgo 解释器）。
@@ -63,9 +65,10 @@ func (T *Ixgo) init() {
 // SetPath 设置根目录与页面路径
 func (T *Ixgo) SetPath(root, page string) {
 	T.mu.Lock()
+	defer T.mu.Unlock()
+
 	T.rootPath = filepath.Clean(root)
 	T.pagePath = filepath.Clean(page)
-	T.mu.Unlock()
 }
 
 // setHeaderLine 解析缓冲区头部的模板头注释
@@ -111,9 +114,9 @@ func (T *Ixgo) parse(filename string, buf *bytes.Buffer) error {
 	page := T.pagePath
 	T.mu.RUnlock()
 
-	ctx := ixgo.NewContext(ixgo.EnableNoStrict)
+	iCtx := ixgo.NewContext(ixgo.EnableNoStrict)
 	// Lookup 闭包捕获 parse 时的 root 快照，避免 SetPath 后续切换导致旧 ctx 加载新路径。
-	ctx.Lookup = func(_, p string) (dir string, found bool) {
+	iCtx.Lookup = func(_, p string) (dir string, found bool) {
 		return T.lookup(root, p)
 	}
 
@@ -135,7 +138,7 @@ func (T *Ixgo) parse(filename string, buf *bytes.Buffer) error {
 		}
 		p = filepath.Clean(p)
 
-		file, err := ctx.ParseFile(p, nil)
+		file, err := iCtx.ParseFile(p, nil)
 		if err != nil {
 			return fmt.Errorf("parse extend file %q: %w", p, err)
 		}
@@ -143,19 +146,19 @@ func (T *Ixgo) parse(filename string, buf *bytes.Buffer) error {
 	}
 
 	// 加载main文件
-	file, err := ctx.ParseFile(filename, buf.String())
+	file, err := iCtx.ParseFile(filename, buf.String())
 	if err != nil {
 		return fmt.Errorf("parse main file %q: %w", filename, err)
 	}
 	apkg.Files[filename] = file
 
-	sPkg, err := ctx.LoadAstPackage(apkg.Name, apkg)
+	sPkg, err := iCtx.LoadAstPackage(apkg.Name, apkg)
 	if err != nil {
 		return fmt.Errorf("load ast package: %w", err)
 	}
 
 	T.cur.Store(&ixgoRuntime{
-		ctx:       ctx,
+		ctx:       iCtx,
 		mainPkg:   sPkg,
 		entryName: entryName,
 	})
@@ -177,21 +180,41 @@ func (T *Ixgo) lookup(root, path string) (dir string, found bool) {
 
 // Execute 执行入口函数并将结果写入 out。
 // 入口处加载一次 cur 快照并全程持有；Parse/Close 并发切换不影响本次调用。
-func (T *Ixgo) Execute(entryName string, out io.Writer, in ...any) (err error) {
+func (T *Ixgo) Execute(name string, out io.Writer, in ...any) (err error) {
+	var ctx context.Context
+	if len(in) > 0 {
+		if dot, ok := in[0].(vweb.DotContexter); ok {
+			ctx = dot.Context()
+		}
+	}
+	return T.ExecuteContext(ctx, name, out, in...)
+}
+
+func (T *Ixgo) ExecuteContext(ctx context.Context, name string, out io.Writer, in ...any) (err error) {
+	if out == nil {
+		return errors.New("out writer is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+
+	T.init()
+
 	rt := T.cur.Load()
 	if rt == nil {
 		return errTemplateNotParse
 	}
 
-	entryName = entryname(rt.entryName, entryName)
+	name = entryname(rt.entryName, name)
 
 	// RunFunc 修改 ixgo.Context 内部状态，非并发安全；串行化同一快照上的执行。
 	// 局部函数 + defer 保证 RunFunc panic 时锁必释放，避免后续 Execute 永久阻塞。
-	retn, err := func() (any, error) {
-		rt.execMu.Lock()
-		defer rt.execMu.Unlock()
-		return rt.ctx.RunFunc(rt.mainPkg, entryName, in...)
-	}()
+	T.mu.Lock()
+	retn, err := rt.ctx.RunFunc(rt.mainPkg, name, in...)
+	T.mu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -209,8 +232,8 @@ func (T *Ixgo) Execute(entryName string, out io.Writer, in ...any) (err error) {
 		// 无返回值，正常
 	default:
 		// 暂时不显示无法识别类型
-		log.Printf("ixgo call %s returned unrecognized data type(%s)\n", entryName, reflect.TypeOf(rv).String())
-		return fmt.Errorf("ixgo call %s returned unrecognized data type: %T", entryName, rv)
+		log.Printf("ixgo call %s returned unrecognized data type(%s)\n", name, reflect.TypeOf(rv).String())
+		return fmt.Errorf("ixgo call %s returned unrecognized data type: %T", name, rv)
 	}
 	return err
 }
