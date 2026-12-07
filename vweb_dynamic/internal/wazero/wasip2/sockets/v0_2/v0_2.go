@@ -17,7 +17,7 @@ func NewNetwork() wasip2.Implementation {
 }
 func (i *wasiNetwork) Name() string { return "wasi:sockets/network" }
 func (i *wasiNetwork) Versions() []string {
-	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"}
+	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12"}
 }
 func (i *wasiNetwork) Instantiate(_ context.Context, h *wasip2.Host, b wazero.HostModuleBuilder) error {
 	handler := newNetworkImpl(h)
@@ -34,7 +34,7 @@ func NewInstanceNetwork() wasip2.Implementation {
 }
 func (i *wasiInstanceNetwork) Name() string { return "wasi:sockets/instance-network" }
 func (i *wasiInstanceNetwork) Versions() []string {
-	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"}
+	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12"}
 }
 func (i *wasiInstanceNetwork) Instantiate(_ context.Context, h *wasip2.Host, b wazero.HostModuleBuilder) error {
 	handler := newNetworkImpl(h)
@@ -51,7 +51,7 @@ func NewTCP() wasip2.Implementation {
 }
 func (i *wasiTCP) Name() string { return "wasi:sockets/tcp" }
 func (i *wasiTCP) Versions() []string {
-	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"}
+	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12"}
 }
 func (i *wasiTCP) Instantiate(_ context.Context, h *wasip2.Host, b wazero.HostModuleBuilder) error {
 	handler := newTCPImpl(h)
@@ -98,7 +98,7 @@ func NewTCPCreateSocket() wasip2.Implementation {
 }
 func (i *wasiTCPCreateSocket) Name() string { return "wasi:sockets/tcp-create-socket" }
 func (i *wasiTCPCreateSocket) Versions() []string {
-	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"}
+	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12"}
 }
 func (i *wasiTCPCreateSocket) Instantiate(_ context.Context, h *wasip2.Host, b wazero.HostModuleBuilder) error {
 	handler := newTCPCreateSocketImpl(h)
@@ -115,7 +115,7 @@ func NewUDP() wasip2.Implementation {
 }
 func (i *wasiUDP) Name() string { return "wasi:sockets/udp" }
 func (i *wasiUDP) Versions() []string {
-	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"}
+	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12"}
 }
 func (i *wasiUDP) Instantiate(_ context.Context, h *wasip2.Host, b wazero.HostModuleBuilder) error {
 	handler := newUDPImpl(h)
@@ -158,7 +158,7 @@ func NewUDPCreateSocket() wasip2.Implementation {
 }
 func (i *wasiUDPCreateSocket) Name() string { return "wasi:sockets/udp-create-socket" }
 func (i *wasiUDPCreateSocket) Versions() []string {
-	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"}
+	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12"}
 }
 func (i *wasiUDPCreateSocket) Instantiate(_ context.Context, h *wasip2.Host, b wazero.HostModuleBuilder) error {
 	handler := newUDPCreateSocketImpl(h)
@@ -175,7 +175,7 @@ func NewIPNameLookup() wasip2.Implementation {
 }
 func (i *wasiIPNameLookup) Name() string { return "wasi:sockets/ip-name-lookup" }
 func (i *wasiIPNameLookup) Versions() []string {
-	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"}
+	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12"}
 }
 func (i *wasiIPNameLookup) Instantiate(_ context.Context, h *wasip2.Host, b wazero.HostModuleBuilder) error {
 	handler := newIPNameLookupImpl(h)

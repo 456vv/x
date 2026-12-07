@@ -22,7 +22,7 @@ func NewTypes(hm *manager_http.HTTPManager) wasip2.Implementation {
 
 func (i *httpTypes) Name() string { return "wasi:http/types" }
 func (i *httpTypes) Versions() []string {
-	return []string{"0.2", "0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"}
+	return []string{"0.2", "0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12"}
 }
 
 func (i *httpTypes) Instantiate(_ context.Context, h *wasip2.Host, builder wazero.HostModuleBuilder) error {
@@ -168,7 +168,7 @@ func NewOutgoingHandler(hm *manager_http.HTTPManager) wasip2.Implementation {
 
 func (i *outgoingHandler) Name() string { return "wasi:http/outgoing-handler" }
 func (i *outgoingHandler) Versions() []string {
-	return []string{"0.2", "0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"}
+	return []string{"0.2", "0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12"}
 }
 
 func (i *outgoingHandler) Instantiate(_ context.Context, h *wasip2.Host, builder wazero.HostModuleBuilder) error {

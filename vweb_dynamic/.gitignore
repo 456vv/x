@@ -1,2 +1,4 @@
 .vscode
 .history
+# wazero/wazy 编译缓存（Parse 时在 rootPath 下生成）
+.cache

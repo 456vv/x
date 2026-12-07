@@ -19,7 +19,7 @@ func NewError() wasip2.Implementation {
 
 func (i *wasiError) Name() string { return "wasi:io/error" }
 func (i *wasiError) Versions() []string {
-	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"}
+	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12"}
 }
 
 func (i *wasiError) Instantiate(_ context.Context, h *wasip2.Host, builder wazero.HostModuleBuilder) error {
@@ -40,7 +40,7 @@ func NewPoll() wasip2.Implementation {
 
 func (i *wasiPoll) Name() string { return "wasi:io/poll" }
 func (i *wasiPoll) Versions() []string {
-	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"}
+	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12"}
 }
 
 func (i *wasiPoll) Instantiate(_ context.Context, h *wasip2.Host, builder wazero.HostModuleBuilder) error {
@@ -63,7 +63,7 @@ func NewStreams() wasip2.Implementation {
 
 func (i *wasiStreams) Name() string { return "wasi:io/streams" }
 func (i *wasiStreams) Versions() []string {
-	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"}
+	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12"}
 }
 
 func (i *wasiStreams) Instantiate(_ context.Context, h *wasip2.Host, builder wazero.HostModuleBuilder) error {

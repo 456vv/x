@@ -19,7 +19,7 @@ func NewMonotonicClock() wasip2.Implementation {
 
 func (i *wasiMonotonicClock) Name() string { return "wasi:clocks/monotonic-clock" }
 func (i *wasiMonotonicClock) Versions() []string {
-	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"}
+	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12"}
 }
 
 func (i *wasiMonotonicClock) Instantiate(_ context.Context, h *wasip2.Host, b wazero.HostModuleBuilder) error {
@@ -42,7 +42,7 @@ func NewWallClock() wasip2.Implementation {
 
 func (i *wasiWallClock) Name() string { return "wasi:clocks/wall-clock" }
 func (i *wasiWallClock) Versions() []string {
-	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"}
+	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12"}
 }
 
 func (i *wasiWallClock) Instantiate(_ context.Context, _ *wasip2.Host, b wazero.HostModuleBuilder) error {

@@ -10,6 +10,7 @@ require (
 	github.com/goplus/reflectx v1.8.5
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/issue9/assert/v4 v4.3.1
+	github.com/samyfodil/wazy v0.8.2
 	github.com/tetratelabs/wazero v1.12.0
 	github.com/traefik/yaegi v0.16.3
 	github.com/traefik/yaegi/v2 v2.0.1

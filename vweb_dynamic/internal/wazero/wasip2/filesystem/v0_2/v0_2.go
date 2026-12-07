@@ -18,7 +18,7 @@ func NewTypes() wasip2.Implementation {
 
 func (i *wasiTypes) Name() string { return "wasi:filesystem/types" }
 func (i *wasiTypes) Versions() []string {
-	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"}
+	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12"}
 }
 
 func (i *wasiTypes) Instantiate(_ context.Context, h *wasip2.Host, b wazero.HostModuleBuilder) error {
@@ -74,7 +74,7 @@ func NewPreopens() wasip2.Implementation {
 
 func (i *wasiPreopens) Name() string { return "wasi:filesystem/preopens" }
 func (i *wasiPreopens) Versions() []string {
-	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"}
+	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12"}
 }
 
 func (i *wasiPreopens) Instantiate(_ context.Context, h *wasip2.Host, b wazero.HostModuleBuilder) error {

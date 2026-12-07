@@ -12,7 +12,7 @@ func Module(version string) wasip2.ModuleOption {
 		var errorImpl, pollImpl, streamsImpl wasip2.Implementation
 
 		switch version {
-		case "0.2", "0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7":
+		case "0.2", "0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12":
 			errorImpl = v0_2.NewError()
 			pollImpl = v0_2.NewPoll()
 			streamsImpl = v0_2.NewStreams()

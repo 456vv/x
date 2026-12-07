@@ -200,7 +200,7 @@ func importPkg(name string) template.FuncMap {
 	dotPackageMu.RLock()
 	if fm, ok := dotPackage[name]; ok {
 		dotPackageMu.RUnlock()
-		return fm
+		return addFuncs(fm)
 	}
 	dotPackageMu.RUnlock()
 
@@ -210,7 +210,7 @@ func importPkg(name string) template.FuncMap {
 
 	// double-check，防止并发重复构建
 	if fm, ok := dotPackage[name]; ok {
-		return fm
+		return addFuncs(fm)
 	}
 
 	fm := make(template.FuncMap)
@@ -248,7 +248,7 @@ func importPkg(name string) template.FuncMap {
 	}
 	// 无论是否找到包，都缓存结果（空 map 也缓存，避免反复 Lookup）
 	dotPackage[name] = fm
-	return fm
+	return addFuncs(fm)
 }
 
 // TemplateFunc 模板函数映射（可导出）。只读使用，初始化后不再修改，并发读安全。

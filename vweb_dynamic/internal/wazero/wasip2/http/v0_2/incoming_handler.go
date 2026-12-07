@@ -21,7 +21,7 @@ func NewIncomingHandler(hm *manager_http.HTTPManager) wasip2.Implementation {
 
 func (i *incomingHandler) Name() string       { return "wasi:http/incoming-handler" }
 func (i *incomingHandler) Versions() []string {
-	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"}
+	return []string{"0.2.0", "0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8", "0.2.9", "0.2.10", "0.2.11", "0.2.12"}
 }
 
 func (i *incomingHandler) Instantiate(_ context.Context, h *wasip2.Host, builder wazero.HostModuleBuilder) error {

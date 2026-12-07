@@ -1,0 +1,134 @@
+# 注意事项与常见坑
+
+这份清单全部来自**可见行为**，建议接项目前先扫一遍。
+
+## 1. 入口名（`Execute` 的 name）在两类引擎里含义不同
+
+| 引擎 | 规则 |
+|---|---|
+| `Template` | **忽略**该参数，执行整份文件模板 |
+| `Ixgo` / `Yaegi` / `Yaegi2` | 文件头 `// entryName=` **优先**；未设置时把该参数当**文件名**推导（`x.go` → `X`，`index.*` 或无扩展名 → `Main`） |
+| `Wazero` / `Wazy`（core） | 该参数优先；为空时按 `pagePath` 推导（`add.wasm` → `Add`） |
+| `Wazy`（component） | 该参数优先；为空时用 `render` |
+
+```go
+// Go 页面：以为在调 abc，其实推导出 Main（"abc" 没有扩展名 → 当目录）
+pg.Execute("abc", &out)   // ❌ 通常不是你要的
+pg.Execute("", &out)      // ✅ 靠文件头 // entryName=abc
+```
+
+## 2. `TemplateFunc` 的注入时机：三类引擎各不相同
+
+| 引擎 | 注入时机 | 之后新增函数？ |
+|---|---|---|
+| `Template` | 每次 `Parse` 全量注入 | ✅ 下次 `Parse` 生效 |
+| `Ixgo` | 进程内**首次** `Parse`（`ixgoOnce`） | ❌ 需要重新起进程 |
+| `Yaegi` | 进程内**首次** `Parse`（`yaegiOnce`） | ❌ 同上 |
+| `Yaegi2` | 进程内**首次** `Parse`（生成 `this` 包 + 原生表） | ❌ 同上 |
+| `Wazero` / `Wazy`(core) | `Parse` 时注册 `env` 模块，**调用时**查表 | ✅ 立即生效 |
+| `Wazy`(component) | 每次 `Execute` 注册导入，**调用时**查表 | ✅ 立即生效 |
+
+**结论**：用解释器引擎时，`TemplateFunc`/`ExtendPackage` 必须在**第一次 `Parse` 之前**完成。
+
+## 3. 并发模型
+
+| 引擎 | `Parse*` / `Close` 与 `Execute` |
+|---|---|
+| `Template` | 写操作期间不要并发 `Execute`；解析后并发安全 |
+| `Ixgo` | `SetPath` 可与 `Execute` 并发；`Parse*` 原子换快照（失败保留旧的）；并发 `Execute` 借用独立 Interp，超过 `MaxConcurrency` 排队 |
+| `Yaegi` / `Yaegi2` | `Parse*` / `Close` 期间不要并发 `Execute`；解析后并发安全（快照 + `atomic.Pointer`） |
+| `Wazero` / `Wazy` | `Execute*` 持读锁贯穿整个调用，`Parse` / `Close` 持写锁——两者互斥，其余全部可并发 |
+
+`Ixgo` 额外注意：不要让页面 goroutine 逃逸出入口函数（Interp 归还后会被别的请求借用，包级变量会串）。
+
+## 4. `ctx` 能不能真的中断执行
+
+| 引擎 | 行为 |
+|---|---|
+| `Template` | 只做入口检查，`text/template` 不检查取消 |
+| `Ixgo` | 只做入口检查（`ExecuteContext` 开头 `ctx.Err()`） |
+| `Yaegi` | 入口检查 + `Eval` 期用 `ctx`；执行阶段不中断 |
+| `Yaegi2` | `plugin.Call(ctx, …)` 带 ctx；**只有安全模式且 `Options` 打开 `Cancel` 才真正中断**（`vm.ErrCanceled`） |
+| `Wazero` | `WithCloseOnContextDone(true)`：取消即关闭模块，挂起调用返回取消错误 |
+| `Wazy` | guest 循环始终可被 ctx 打断（无需配置）；`CloseOnContextDone=true` 再加"取消即关闭实例" |
+
+`Execute`（不带 ctx 的那个）会从 `in[0].(vweb.DotContexter)` 取 ctx——请求断开时想放弃渲染，
+就要把带 ctx 的点对象传进来。
+
+## 5. WASM 的返回体必须放包级变量
+
+```go
+var output []byte   // ✅ 包级
+func Main() uint32 {
+	// output = ... ; return ptrOf(output)
+	// ❌ 如果 output 是局部切片，render 返回后会被 GC 回收，宿主读到脏数据
+}
+```
+
+## 6. WASM 的 root 对象必须是指针
+
+`tf_root_set_path` / `tf_root_call` 改字段需要**可寻址**：
+
+```go
+w.Execute("Main", &out, &Page{...})  // ✅ *Page
+w.Execute("Main", &out, Page{...})   // ❌ struct 值不可 set
+```
+
+另外 `RootAsFirstArg=false`（默认）时，`in[0]` 也会被传给入口函数——复杂对象会扁平化失败，
+这也是推荐 `RootAsFirstArg=true` 的原因。
+
+## 7. WASM：`_start` 与 `proc_exit`
+
+- 本包实例化时**关闭了自动 `_start`**，只在 `Execute` 里显式调用一次（避免 command 模块
+  `main()` 跑两遍）。
+- 如果 guest 的 `_start` 调 `proc_exit(0)`，模块会被关闭，后续入口调用无意义——本包会返回
+  `module closed by proc_exit during _initialize/_start …`。
+  这类 guest 属于 command 风格，不能当模板用（请用 `_initialize` / c-shared 形态）。
+
+## 8. 组件（component）的三个硬约束
+
+1. 组件里**不允许裸 `env` 导入**：`wasm-tools component new` 会直接失败。`tf_*` 必须写成
+   WIT 接口（见 `wit/vweb-dynamic.wit`）。
+2. WIT 里 `wasi:*@0.2.12` 必须与 `wit/deps/` 里的包**精确一致**（`component embed` 不接受更低
+   版本）；运行时侧按语义化版本兼容，不需要 `--import-name`。
+3. 组件只有 `Wazy` 支持；`Wazero` 会在 `Parse` 阶段报错。
+
+## 9. 沙箱的能力边界
+
+- `Template` / `Ixgo` / `Yaegi` **没有沙箱**：页面是宿主进程内的代码/模板，能力等于宿主。
+  只在你信任页面来源时使用。
+- `Yaegi2.Host`（安全模式）才提供 import 限制、CPU/内存/goroutine/栈/载入时间上限、
+  环境变量副本、`Mounts`、`os.Exit` → panic。
+- WASM 的隔离来自运行时：`MemoryLimitPages`、`TableLimitElements`、FS 挂载、
+  `ComponentStdout/Stderr/Env/Args`。**`MemoryCapacityFromMax` 必须同时给
+  `MemoryLimitPages`**，否则模块未声明 max 时会按 4GiB 预分配（本包会拒绝这种组合）。
+
+## 10. 文件里的路径都被 `rootPath` 约束
+
+`SetPath(root, page)` 之后：
+
+- 文件头 `// file=` 的相对路径按页面所在目录解析，绝对路径也**以 rootPath 为根**；
+- 越界（`../..`）会被清理回根目录，读不到宿主其它位置；
+- WASM 的 FS 挂载默认也是把 `rootPath` 挂到 guest 的 `/`。
+
+## 11. 缓存与磁盘写入
+
+| 引擎 | 落盘位置 |
+|---|---|
+| `Wazero` / `Wazy`(core) | `<rootPath>/.cache`（编译缓存，两个后端各一个子目录） |
+| `Yaegi2` | `<rootPath>/src/vweb_dynamic/pages/<name>_<hash>/` + `<rootPath>/src/vweb_dynamic/this/this.go` |
+
+部署到只读文件系统时：WASM 用 `Wazy.ReadOnlyCache`（或不设 `rootPath`），Yaegi2 需要可写目录。
+
+## 12. 其它小坑
+
+- `out` 传 `nil` 会立刻报错，别指望“只算不输出”。
+- `Parse` 失败**不会**破坏上一次成功的解析结果（各引擎都是「成功才替换快照」）。
+- `Template` 引擎的模板点是**参数切片**：`Execute("", &out, dot)` 后模板里要写
+  `{{index . 0}}`，`{{.Field}}` 会报 `can't evaluate field ... in type []interface{}`。
+- `Template` 引擎会跳过签名不合法的 `TemplateFunc`（0 个返回值，或两个返回值但第二个不是
+  `error`）：`Recv` / `Register` / `Delete` 在模板里是未定义的；解释器与 WASM 引擎不受影响。
+- 用 `Yaegi2` 时 `Host` / `Native` / `Modes` 必须在 `Parse` 之前设好。
+- 用 `Ixgo` 时 `MaxConcurrency` 别调太大（太大有耗尽 ixgo icall 槽位的风险，槽位耗尽
+  ixgo 会 `log.Fatalf`）。
+- `Wazy` 的组件入口名区分大小写：WIT 导出是 `render`，写 `Render` 会得到「没有导出入口」。

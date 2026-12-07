@@ -1,0 +1,69 @@
+// vweb:dynamic —— 组件（component）形态下 guest 与宿主的桥接契约。
+//
+// 与 core module 形态（env.tf_* 裸导入）语义一一对应，但类型是 WIT 级别的：
+// 字符串不再是 (ptr,len)，u64 句柄的语义保持一致（宿主侧仍是不透明句柄）。
+//
+// 用法（guest 侧）：
+//   - Rust:  wit-bindgen 生成绑定后实现 template world 的 render；
+//   - TinyGo/Go: wit-bindgen-go 生成绑定（需要 wit-package 指向本目录）。
+//
+// 用法（宿主侧，见 wazy_component.go）：
+//   component.WithImport("vweb:dynamic/env", "tf-lookup", fn, params, results)
+//   inst.Call(ctx, "render", uint64(rootHandle))
+//
+// 两个 world 供不同入口签名使用：
+//   - template        render(root: u64) -> string   （root 非 0 时用句柄取对象）
+//   - template-noarg  render() -> string            （不传 root，走 TemplateFunc）
+package vweb:dynamic@0.1.0;
+
+interface env {
+  /// 桥协议版本，当前恒为 1。guest 建议先校验。
+  tf-protocol-version: func() -> u32;
+
+  /// 按名字查 TemplateFunc，返回不透明句柄（0 表示失败）。
+  tf-lookup: func(name: string) -> u64;
+
+  /// 调句柄对应的 TemplateFunc，args 是 JSON 数组字符串，返回结果句柄。
+  tf-call: func(handle: u64, args: string) -> u64;
+
+  /// 把句柄渲染成字符串（语义等同 text/template 的默认输出）。
+  tf-stringify: func(handle: u64) -> string;
+
+  /// 取当前调用传入的 root 对象句柄（未传时为 0）。
+  tf-root-handle: func() -> u64;
+
+  /// 按 "." 路径取 root 字段，返回字段句柄（0 表示失败）。
+  tf-root-get-path: func(root: u64, path: string) -> u64;
+
+  /// 按 "." 路径写 root 字段，值是 JSON。root 必须是指针，否则返回错误。
+  tf-root-set-path: func(root: u64, path: string, val: string) -> result<_, string>;
+
+  /// 释放句柄（可选；宿主在调用返回后也会统一回收）。
+  tf-drop: func(handle: u64);
+}
+
+/// 带 root 的模板世界：宿主 Execute(name, out, point) 时 point 作为 u64 句柄传入。
+world template {
+  import env;
+  export render: func(root: u64) -> string;
+}
+
+/// 不带 root 的模板世界：宿主 Execute(name, out)，guest 走 TemplateFunc。
+world template-noarg {
+  import env;
+  export render: func() -> string;
+}
+
+/// 会写真实 stdout 的模板世界：除 env 外还导入 wasi:cli/stdout 与 wasi:io/streams，
+/// 用于验证组件形态的 ComponentStdout 通道（fixture: template-stdout.wat）。
+///
+/// 版本必须与 wit/deps 里的 wasi 包一致（0.2.12），否则 WIT 解析失败；
+/// 若运行时的 WASI 只提供更低版本（wazy 的组件 WASI 注册的是 @0.2.3），
+/// 在 `wasm-tools component new` 阶段用 --import-name 改写即可，例如：
+///   --import-name "wasi:cli/stdout@0.2.12=wasi:cli/stdout@0.2.3"
+world template-stdout {
+  import env;
+  import wasi:cli/stdout@0.2.12;
+  import wasi:io/streams@0.2.12;
+  export render: func(root: u64) -> string;
+}

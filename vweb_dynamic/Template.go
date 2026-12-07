@@ -78,14 +78,17 @@ func (T *Template) Parse(r io.Reader) error {
 	// 模板文件内容载入Tmplate
 	t := template.New(T.fileName)
 	t.Delims(h.DelimLeft, h.DelimRight)
-	t.Funcs(TemplateFunc)
+	t.Funcs(templateFuncs(TemplateFunc))
 	_, err = t.Parse(cs)
 	if err != nil {
 		return err
 	}
 
 	// 解析子内容
-	T.t, err = T.loadTmpl(t, h.DelimLeft, h.DelimRight, libs)
+	nt, err := T.loadTmpl(t, h.DelimLeft, h.DelimRight, libs)
+	if err == nil {
+		T.t = nt
+	}
 	return err
 }
 
@@ -96,7 +99,9 @@ func (T *Template) Execute(name string, out io.Writer, in ...any) error {
 			ctx = dot.Context()
 		}
 	}
-	return T.ExecuteContext(ctx, name, out, in)
+	// 注意：这里必须展开 in，否则 ExecuteContext 会再包一层，
+	// 模板点变成 [[arg...]]（与其它五个引擎的行为不一致）。
+	return T.ExecuteContext(ctx, name, out, in...)
 }
 
 func (T *Template) ExecuteContext(ctx context.Context, name string, out io.Writer, in ...any) error {
@@ -126,6 +131,42 @@ func (T *Template) ExecuteContext(ctx context.Context, name string, out io.Write
 		}
 	}
 	return T.t.ExecuteTemplate(out, T.fileName, in)
+}
+
+// templateFuncs 过滤出签名能被 text/template 接受的函数。
+//
+// text/template 规定：函数有两个返回值时，第二个必须是 error。而默认
+// TemplateFunc 里的 Recv/TrySend/TryRecv 是 (T, bool) 形态，整表注入会让
+// 新版 text/template 在 Funcs() 阶段直接 panic（invalid function signature）。
+// 这里跳过这些函数，模板里自然也就没有它们；其它引擎（解释器/WASM）不受影响。
+func templateFuncs(fm template.FuncMap) template.FuncMap {
+	if len(fm) == 0 {
+		return fm
+	}
+	errType := reflect.TypeOf((*error)(nil)).Elem()
+	out := make(template.FuncMap, len(fm))
+	for name, fn := range fm {
+		if fn == nil {
+			continue
+		}
+		ft := reflect.TypeOf(fn)
+		if ft.Kind() != reflect.Func {
+			continue
+		}
+		switch ft.NumOut() {
+		case 1:
+			// 合法
+		case 2:
+			if ft.Out(1) != errType {
+				continue
+			}
+		default:
+			// 0 个返回值（Register/Set/Delete/…）与 3 个以上都不被接受
+			continue
+		}
+		out[name] = fn
+	}
+	return out
 }
 
 // loadTmpl 模本载入

@@ -13,6 +13,7 @@ import (
 
 	"github.com/456vv/vweb/v3"
 	"github.com/456vv/x/vweb_dynamic/internal/wazero/wasip2"
+	wasi_cli "github.com/456vv/x/vweb_dynamic/internal/wazero/wasip2/cli"
 	wasi_clocks "github.com/456vv/x/vweb_dynamic/internal/wazero/wasip2/clocks"
 	wasi_filesystem "github.com/456vv/x/vweb_dynamic/internal/wazero/wasip2/filesystem"
 	wasi_http "github.com/456vv/x/vweb_dynamic/internal/wazero/wasip2/http"
@@ -27,7 +28,11 @@ import (
 	"github.com/tetratelabs/wazero/sys"
 )
 
-// Wazero 封装 wazero 运行时，用于执行 WASI / Component 风格的 WASM 模板模块。
+// Wazero 封装 wazero 运行时，用于执行 WASI 风格的 **core module** WASM 模板模块。
+//
+// 注意：wazero 没有 WebAssembly 组件模型（component），因此 Parse 遇到
+// component（magic \0asm 0d 00 01 00）会直接返回明确错误；
+// 需要跑组件请用 Wazy（它按 magic 自动分流，见 wazy_component.go）。
 //
 // 并发模型：
 //   - 同一实例上多个 Execute / ExecuteContext 可并发（各自独立 Module 实例）。
@@ -50,6 +55,24 @@ type Wazero struct {
 
 	// envTable 是与 Runtime 同寿命的句柄表，承载 TemplateFunc 与 root 对象。
 	envTable *envHandleTable
+
+	// Interpreter 强制使用解释器引擎（默认 false：wazero 自动选择，
+	// 平台支持编译器时用编译器，否则回退解释器）。仅供对比/调试使用，
+	// 与 Wazy.Interpreter 同义，便于两个后端做 A/B。
+	Interpreter bool
+
+	// ---- 沙箱护栏（0/false 表示使用运行时默认值）----
+
+	// MemoryLimitPages 覆盖每个内存实例允许的最大页数（64KiB/页）。
+	// 0 表示运行时默认（4GiB）。用于限制不可信 guest 的内存上限。
+	MemoryLimitPages uint32
+
+	// MemoryCapacityFromMax 按内存声明的 max 预分配容量（而非按需增长）。
+	// 用于把「内存增长失败」提前到实例化阶段，代价是启动即占满。
+	//
+	// 注意：wazero 没有 WithTableLimitElements，表元素上限只能通过
+	// Wazy.TableLimitElements 设置（wazy 才有该 API）。
+	MemoryCapacityFromMax bool
 
 	// RootAsFirstArg 控制 Execute 的 in[0] 与 host.Call 的关系（默认 false）。
 	//
@@ -111,6 +134,16 @@ func (T *Wazero) parse(calcWasm []byte) error {
 	if len(calcWasm) == 0 {
 		return errors.New("wasm binary is empty")
 	}
+	// 护栏：WithMemoryCapacityFromMax 在没有内存页上限时会把「未声明 max」
+	// 按 4GiB 预分配（可参考 wazero 官方文档），极易 OOM。
+	if T.MemoryCapacityFromMax && T.MemoryLimitPages == 0 {
+		return errors.New("Wazero.MemoryCapacityFromMax requires MemoryLimitPages (otherwise 4GiB is reserved eagerly)")
+	}
+	// wazero 没有 WebAssembly 组件模型：遇到 component 明确报错，
+	// 而不是让 CompileModule 抛出难以理解的 decode 错误。
+	if isComponentBin(calcWasm) {
+		return errComponentUnsupported
+	}
 
 	T.mu.Lock()
 	defer T.mu.Unlock()
@@ -129,10 +162,24 @@ func (T *Wazero) parse(calcWasm []byte) error {
 		}
 	}
 
-	config := wazero.NewRuntimeConfig().
+	// 引擎选择：默认交给 wazero 自动决定；Interpreter 与 Wazy.Interpreter 同义，
+	// 便于两个后端做 A/B 对比。
+	var config wazero.RuntimeConfig
+	if T.Interpreter {
+		config = wazero.NewRuntimeConfigInterpreter()
+	} else {
+		config = wazero.NewRuntimeConfig()
+	}
+	config = config.
 		WithDebugInfoEnabled(true).
 		WithCloseOnContextDone(true).
 		WithCoreFeatures(api.CoreFeaturesV2)
+	if T.MemoryLimitPages > 0 {
+		config = config.WithMemoryLimitPages(T.MemoryLimitPages)
+	}
+	if T.MemoryCapacityFromMax {
+		config = config.WithMemoryCapacityFromMax(true)
+	}
 	if cache != nil {
 		config = config.WithCompilationCache(cache)
 	}
@@ -149,8 +196,11 @@ func (T *Wazero) parse(calcWasm []byte) error {
 		wasi_clocks.Module("0.2.0"),
 		wasi_filesystem.Module("0.2.0"),
 		wasi_sockets.Module("0.2.0"),
-		wasi_tls.Module("0.2.0"),
+		wasi_tls.Module("0.2.0-draft"),
 		wasi_http.Module("0.2.0"),
+		// wasi:cli 是最小子集（空环境/参数、exit→trap、stdio→discard、
+		// terminal→none），只为让真实 wasip2 guest 能实例化运行。
+		wasi_cli.Module("0.2.0"),
 	)
 	if err := h.Instantiate(ctx, runtime); err != nil {
 		_ = runtime.Close(ctx)
@@ -249,6 +299,11 @@ func (T *Wazero) ExecuteContext(ctx context.Context, name string, out io.Writer,
 	config := wazero.NewModuleConfig().
 		WithFSConfig(fsConfig).
 		WithName("").
+		// 关闭「实例化时自动调用 _start」：wazero 的默认 startFunctions 是 [_start]，
+		// 若保留，下面的 _initialize/_start 显式调用会让 command 模块的 _start 跑两遍
+		// （main 被执行两次，且 proc_exit(0) 后模块已关闭，再调用必然失败）。
+		// 与 Wazy 的实现保持一致：只显式调用一次。
+		WithStartFunctions().
 		WithWalltime(func() (sec int64, nsec int32) {
 			t := time.Now()
 			return t.Unix(), int32(t.Nanosecond())
@@ -308,6 +363,15 @@ func (T *Wazero) ExecuteContext(ctx context.Context, name string, out io.Writer,
 				return fmt.Errorf("failed to call _start: %w", cerr)
 			}
 		}
+	}
+
+	// _start 里调用 proc_exit(0) 会关闭模块：此时再建 host / 调入口只会得到
+	// "模块未导出任何可识别的内存管理函数" 这种难懂的报错，这里提前给出明确原因。
+	// （command 风格 guest 的 main 已经跑完，无法再导出模板入口。）
+	if mod.IsClosed() {
+		return fmt.Errorf("module closed by proc_exit during _initialize/_start; "+
+			"command-style guest cannot export entry %q (build a wasip2 component/`_initialize` guest instead)",
+			entryname(name, T.pagePath))
 	}
 
 	host, err := witgo.NewHost(mod)
