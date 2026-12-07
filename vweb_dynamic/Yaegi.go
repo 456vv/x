@@ -97,9 +97,9 @@ func (T *Yaegi) SetPath(root, page string) {
 	T.pagePath = page
 }
 
-func (T *Yaegi) setHeaderLine(buf *bytes.Buffer) TemplateHeader {
+func (T *Yaegi) setHeaderLine(buf *bytes.Buffer) templateHeader {
 	l := fileHeaderLine(buf)
-	return templateHeader(l)
+	return parseTemplateHeader(l)
 }
 
 // Parse 从 Reader 解析模板源码
@@ -192,17 +192,17 @@ func (T *Yaegi) parse(src []byte) error {
 //
 // 执行期间持有 interpreRef 的一次快照，Parse/Close 并发切换解释器不会影响本次调用；
 // 旧解释器由本地 mainFunc 的闭包引用保持存活，直到本次调用结束。
-func (T *Yaegi) Execute(name string, out io.Writer, in ...any) (err error) {
+func (T *Yaegi) Execute(entryName string, out io.Writer, in ...any) (err error) {
 	var ctx context.Context
 	if len(in) > 0 {
 		if dot, ok := in[0].(vweb.DotContexter); ok {
 			ctx = dot.Context()
 		}
 	}
-	return T.ExecuteContext(ctx, name, out, in...)
+	return T.ExecuteContext(ctx, entryName, out, in...)
 }
 
-func (T *Yaegi) ExecuteContext(ctx context.Context, name string, out io.Writer, in ...any) (err error) {
+func (T *Yaegi) ExecuteContext(ctx context.Context, entryName string, out io.Writer, in ...any) (err error) {
 	if out == nil {
 		return errors.New("out writer is nil")
 	}
@@ -223,23 +223,23 @@ func (T *Yaegi) ExecuteContext(ctx context.Context, name string, out io.Writer, 
 	}
 
 	T.m.RLock()
-	name = entryname(T.entryName, name)
-	mainFunc, ok := T.mainFunc[name]
+	entryName = entryname(T.entryName, entryName)
+	mainFunc, ok := T.mainFunc[entryName]
 	T.m.RUnlock()
 
 	if !ok {
 		T.m.Lock()
-		mainFunc, err = interpre.EvalWithContext(ctx, name)
+		mainFunc, err = interpre.EvalWithContext(ctx, entryName)
 		if err != nil {
 			T.m.Unlock()
 			return err
 		}
-		T.mainFunc[name] = mainFunc
+		T.mainFunc[entryName] = mainFunc
 		T.m.Unlock()
 	}
 
 	if mainFunc.Kind() != reflect.Func {
-		return fmt.Errorf("yaegi: entry %q is not a function", name)
+		return fmt.Errorf("yaegi: entry %q is not a function", entryName)
 	}
 
 	retn, err := call(mainFunc, in...)
@@ -284,7 +284,7 @@ func (T *Yaegi) ExecuteContext(ctx context.Context, name string, out io.Writer, 
 		}
 	default:
 		// 无法识别的类型仅记录日志，不中断
-		log.Printf("yaegi call %s returned unrecognized data type(%s)\n", name, reflect.TypeOf(rv).String())
+		log.Printf("yaegi call %s returned unrecognized data type(%s)\n", entryName, reflect.TypeOf(rv).String())
 	}
 	return err
 }

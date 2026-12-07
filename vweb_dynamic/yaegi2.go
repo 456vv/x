@@ -345,9 +345,9 @@ func (T *Yaegi2) SetPath(root, page string) {
 	T.pagePath = page
 }
 
-func (T *Yaegi2) setHeaderLine(buf *bytes.Buffer) TemplateHeader {
+func (T *Yaegi2) setHeaderLine(buf *bytes.Buffer) templateHeader {
 	l := fileHeaderLine(buf)
-	return templateHeader(l)
+	return parseTemplateHeader(l)
 }
 
 // Parse 从 Reader 解析模板源码
@@ -483,12 +483,12 @@ func (T *Yaegi2) ExecuteContext(ctx context.Context, entryName string, out io.Wr
 	}
 
 	entryName = entryname(rt.entryName, entryName)
-	name, ok := rt.entries[entryName]
+	callName, ok := rt.entries[entryName]
 	if !ok {
 		return fmt.Errorf("yaegi2: package %s has no entry function %q", rt.pkgPath, entryName)
 	}
 
-	retn, err := rt.plugin.Call(ctx, name, in...)
+	retn, err := rt.plugin.Call(ctx, callName, in...)
 	if err != nil {
 		return err
 	}
@@ -607,7 +607,7 @@ func yaegi2PageLock(dir string) *sync.Mutex {
 
 // yaegi2Files 组装页面包的全部源文件（文件名 -> 内容），
 // 同时返回入口函数映射（页面函数名 -> 可调用函数名）。
-func yaegi2Files(root, page string, pageSrc []byte, th TemplateHeader) (map[string][]byte, map[string]string, error) {
+func yaegi2Files(root, page string, pageSrc []byte, th templateHeader) (map[string][]byte, map[string]string, error) {
 	srcs := make([]*yaegi2File, 0, len(th.File)+1)
 
 	// 主页面文件：沿用页面文件名，让 vm 的类型错误指向用户能识别的文件名

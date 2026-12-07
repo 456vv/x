@@ -2,11 +2,7 @@ package vweb_dynamic
 
 import (
 	"bytes"
-	"context"
-	"errors"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/samyfodil/wazy/api"
 )
@@ -157,88 +153,4 @@ func Test_wazy_ReadOnlyCache(t *testing.T) {
 	if err := ro.Execute("add", &out, uint32(1), uint32(2)); err != nil {
 		t.Fatalf("execute: %v", err)
 	}
-}
-
-// Test_wazy_CloseOnContextDone 校验「ctx 取消即关闭 Module」：
-// guest 卡在 host 函数（TemplateFunc）里时取消 ctx，host 函数返回后
-// guest 调用应立即失败，而不是继续执行后续 guest 代码。
-func Test_wazy_CloseOnContextDone(t *testing.T) {
-	// 与 envchain_test.go 的 fixture 配合：Main 会 tf_lookup("Echo") → tf_call。
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	var once sync.Once
-
-	old, existed := TemplateFunc["Echo"]
-	TemplateFunc["Echo"] = func() string {
-		once.Do(func() { close(entered) })
-		<-release
-		return "after-release"
-	}
-	defer func() {
-		if existed {
-			TemplateFunc["Echo"] = old
-			return
-		}
-		delete(TemplateFunc, "Echo")
-	}()
-
-	run := func(t *testing.T, closeOnDone bool) error {
-		var w Wazy
-		w.CloseOnContextDone = closeOnDone
-		if err := w.ParseText("envchain.wasm", string(envChainWasm)); err != nil {
-			t.Fatalf("parse: %v", err)
-		}
-		defer w.Close()
-
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-
-		var out bytes.Buffer
-		done := make(chan error, 1)
-		go func() { done <- w.ExecuteContext(ctx, "Main", &out) }()
-
-		// 等 guest 真正进入 host 函数，再取消。
-		select {
-		case <-entered:
-		case <-time.After(5 * time.Second):
-			t.Fatal("guest never reached the host function")
-		}
-		cancel()
-
-		// context.AfterFunc 的回调是异步的：给它一点时间真正关闭 Module，
-		// 然后再放开 host 函数，否则会与「guest 继续跑完」竞争。
-		time.Sleep(300 * time.Millisecond)
-
-		// 放开 host 函数：此时 ctx 已取消。
-		close(release)
-
-		select {
-		case err := <-done:
-			return err
-		case <-time.After(5 * time.Second):
-			t.Fatal("ExecuteContext did not return after host function released")
-			return nil
-		}
-	}
-
-	t.Run("force-close", func(t *testing.T) {
-		// release 只能关闭一次，这里单独跑一遍。
-		release = make(chan struct{})
-		once = sync.Once{}
-		err := run(t, true)
-		if err == nil {
-			t.Fatal("want error when module is force-closed on ctx cancel")
-		}
-	})
-
-	t.Run("native", func(t *testing.T) {
-		release = make(chan struct{})
-		once = sync.Once{}
-		err := run(t, false)
-		// wazy 原生语义：ctx 取消不关闭模块，host 函数返回后 guest 继续跑完，
-		// 因此这里应当正常返回 nil（与 force-close 形成对照）。
-		if err != nil && !errors.Is(err, context.Canceled) {
-			t.Fatalf("native mode should complete (or stop with ctx error), got %v", err)
-		}
-	})
 }

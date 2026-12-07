@@ -115,6 +115,7 @@ w := &vweb_dynamic.Wazy{
 	ComponentStdout: os.Stdout,            // 组件里的 wasi:cli/stdout 落到这里
 	ComponentEnv: []string{"APP=1"},       // wasi:cli/environment
 	ComponentArgs: []string{"--verbose"},  // argv（不含 argv[0]）
+	ComponentInitialCWD: "/",              // wasi:cli/environment 的 initial-cwd
 }
 w.SetPath("./wwwroot/", "render.wasm")
 w.ParseFile("./wwwroot/render.wasm")
@@ -122,6 +123,44 @@ w.ParseFile("./wwwroot/render.wasm")
 exports, _ := w.ComponentInstanceExports(context.Background()) // 例：["render"]
 w.Execute("render", &out, dot)                                 // 入口名默认 "render"
 ```
+
+需要逃逸到 `waziwasi.WASIConfig` 的其余字段时（`HTTPClient`、`WallClock`、
+`Dialer`/`ResolveIP`/`Listen`/`ListenPacket` 等）用钩子，钩子在默认值生成之后调用：
+
+```go
+w.ComponentWASITweak = func(cfg *waziwasi.WASIConfig) {
+	cfg.WallClock = func() time.Time { return fixedTime } // 模板里时间可复现
+}
+```
+
+网络（`AllowTCP`/`AllowUDP`）另有专门开关，默认 `Auto` = 按页面名约定：
+`SetPath` 的 page 里带 `sandboxie` 的页面禁止真实网络，其余放行。
+
+```go
+w.ComponentNetwork = vweb_dynamic.ComponentNetworkDeny  // 一律不联网
+w.ComponentNetwork = vweb_dynamic.ComponentNetworkAllow // 沙箱页也联网（自负风险）
+```
+
+`ComponentWASITweak` 在网络策略之后执行，仍可逐个覆盖 `AllowTCP`/`AllowUDP`。
+放行意味着没有地址白名单（DNS + 任意地址），需要限制时在钩子里注入 `Dialer` 等。
+禁止时 `wasi:http/outgoing-handler` 也会被拦（宿主注入拒绝出网的 `HTTPClient`），
+只有 `ExecuteHTTP` 驱动的 incoming-handler 还能工作。
+
+把组件当 `net/http.Handler` 用（guest 导出 `wasi:http/incoming-handler`）：
+
+```go
+w.ComponentHTTP = true                    // 必须开
+w.ComponentMaxResponseBytes = 8 << 20     // 响应体上限 8MiB（0 = 不限）
+
+http.Handle("/", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+	if err := w.ExecuteHTTP(rw, r); err != nil {
+		http.Error(rw, err.Error(), http.StatusBadGateway)
+	}
+}))
+```
+
+`ExecuteHTTP` 的三个前置错误都在写响应之前返回（未 Parse / core module /
+未开 `ComponentHTTP`），之后的 guest 执行失败由 wazy 就地写 500。
 
 - 入口名写错时错误里会带可用导出列表（接口导出写成 `iface@version#member`）。
 - `template` / `template-noarg` 的参数个数差异会自动兼容一次（只在「参数不匹配」时重试）。
@@ -148,6 +187,21 @@ tinygo build -o render.wasm -target=/path/to/wasip2-core.json guest.go
 
 依赖：Binaryen 的 `wasm-opt`（`WASMOPT` 环境变量）+ `wasm-tools`（wasip2 需要）。
 
+### 组件：TinyGo（Go 源码 + 手写 Canonical ABI）
+
+`testdata/wwwroot/wazy/http-incoming.wasm`（`ExecuteHTTP` 的 fixture）就是这条路：
+TinyGo 没有 wit-bindgen 生成的绑定，guest 直接按 Canonical ABI 写
+`//go:wasmimport` / `//go:wasmexport`（名字里可以带 `@` `#` `[` `]`），再用
+`-wit-package/-wit-world` 指定自己的 WIT 世界：
+
+```bash
+tinygo build -target=wasip2 -no-debug -wit-package wit -wit-world handler \
+    -o ../http-incoming.wasm .
+```
+
+细节（`result`/`option` 的 join 宽度、什么时候用 retptr、`cabi_realloc` 由 TinyGo
+运行时提供）写在 `testdata/wwwroot/wazy/http-incoming/readme.md` 里。
+
 ### 组件：WAT + wasm-tools（仓库里的 fixture 做法）
 
 ```bash
@@ -167,6 +221,7 @@ wasm-tools component new embedded.wasm -o testdata/wwwroot/wazy/template.wasm
 | `testdata/wwwroot/wazy/render_wasip2.wasm` | core（wasip2） | 验证移植的 WASIp2 host |
 | `testdata/wwwroot/wazy/template.wasm` | component | 最小组件：`render(root) -> Title` |
 | `testdata/wwwroot/wazy/template-stdout.wasm` | component | 写真实 stdout（`wasi:cli/stdout` + `wasi:io/streams`） |
+| `testdata/wwwroot/wazy/http-incoming.wasm` | component | Go/TinyGo 写的 `wasi:http/incoming-handler`（回 `method` + `path-with-query`），供 `ExecuteHTTP` |
 
 ## 沙箱与调优
 
@@ -185,7 +240,11 @@ w := &vweb_dynamic.Wazy{
 - 编译缓存目录：`<rootPath>/.cache`（wazero / wazy 各占一个子目录，互不干扰）。
 - FS 挂载：core 形态把 `rootPath` 挂到 guest 的 `/`；组件形态用 `ComponentFS`，
   未设置时同样挂 `rootPath`。
-- `ComponentHTTP: true` 才会启用 `wasi:http`（incoming/outgoing）。
+- `ComponentHTTP: true` 才会启用 `wasi:http`：
+  guest 导入 `wasi:http/outgoing-handler` 时由 `Execute` 驱动；
+  guest 导出 `wasi:http/incoming-handler` 时用 `ExecuteHTTP`（= `http.Handler`）。
+- `ComponentInitialCWD` 只是 initial-cwd 标签，不授权访问；相对路径能否打开仍看挂载。
+- 组件形态的其余 WASI 细节走 `ComponentWASITweak`（见上文示例）。
 
 ## 后端怎么选
 

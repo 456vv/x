@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/token"
 	"io"
 	"log"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -53,13 +55,13 @@ type ixgoRuntime struct {
 
 // run 借用池中的一个 Interp 执行入口函数，执行完成后归还。
 // 用 defer 归还，保证 RunFunc panic 时 Interp 不会永远丢失（否则池会被耗尽）。
-func (rt *ixgoRuntime) run(name string, in ...any) (retn any, err error) {
+func (rt *ixgoRuntime) run(entryName string, in ...any) (retn any, err error) {
 	interp, err := rt.pool.get()
 	if err != nil {
 		return nil, err
 	}
 	defer rt.pool.put(interp)
-	return interp.RunFunc(name, in...)
+	return interp.RunFunc(entryName, in...)
 }
 
 // close 关闭快照：释放空闲 Interp，仍在执行中的 Interp 在归还时释放。
@@ -190,12 +192,7 @@ func (p *interpPool) close() {
 //   - 同一快照上的多个 Execute 各自借用一个独立的 ixgo.Interp 并行执行，
 //     只在 Interp 数量达到上限（MaxConcurrency）时才排队等待。
 //
-// 与旧实现（在快照上串行 RunFunc）的差异：
-//   - 不同请求跑在不同的 ixgo.Interp 上，包级变量互不共享；
-//     但同一个 Interp 被复用时，其包级变量会跨请求保留（ixgo 的 RunFunc 不执行 init）。
-//   - 同一页面并行执行的任务若在解释代码里启动 goroutine 并长期存活，
-//     该 Interp 归还后可能被另一个请求借用，从而互相干扰；
-//     页面代码请勿让 goroutine 逃逸出入口函数。
+// 需要后台任务时，请在入口函数返回前 join（channel / WaitGroup）。
 type Ixgo struct {
 	rootPath string // 文件根目录
 	pagePath string // 当前页面文件路径
@@ -249,9 +246,9 @@ func (T *Ixgo) concurrencyLimit() int {
 }
 
 // setHeaderLine 解析缓冲区头部的模板头注释
-func (T *Ixgo) setHeaderLine(buf *bytes.Buffer) TemplateHeader {
+func (T *Ixgo) setHeaderLine(buf *bytes.Buffer) templateHeader {
 	l := fileHeaderLine(buf)
-	return templateHeader(l)
+	return parseTemplateHeader(l)
 }
 
 // ParseText 从字符串解析动态页面
@@ -300,8 +297,12 @@ func (T *Ixgo) parse(filename string, buf *bytes.Buffer) error {
 		return T.lookup(root, p)
 	}
 
+	// setHeaderLine 会消费掉文件头的 // 注释行，解析出来的行号因此比用户看到的少。
+	// 记下被吃掉的换行数，检查 go 语句时补回去，保证报出来的行号能对上文件。
+	src := buf.String()
 	th := T.setHeaderLine(buf)
 	entryName := th.EntryName
+	headLines := strings.Count(src[:len(src)-buf.Len()], "\n")
 
 	apkg := &ast.Package{
 		Name:  "main",
@@ -322,6 +323,9 @@ func (T *Ixgo) parse(filename string, buf *bytes.Buffer) error {
 		if err != nil {
 			return fmt.Errorf("parse extend file %q: %w", p, err)
 		}
+		if err := checkPageGoroutine(th.GoroutineAllow, iCtx.FileSet, file, 0); err != nil {
+			return err
+		}
 		apkg.Files[f] = file
 	}
 
@@ -329,6 +333,9 @@ func (T *Ixgo) parse(filename string, buf *bytes.Buffer) error {
 	file, err := iCtx.ParseFile(filename, buf.String())
 	if err != nil {
 		return fmt.Errorf("parse main file %q: %w", filename, err)
+	}
+	if err := checkPageGoroutine(th.GoroutineAllow, iCtx.FileSet, file, headLines); err != nil {
+		return err
 	}
 	apkg.Files[filename] = file
 
@@ -348,6 +355,53 @@ func (T *Ixgo) parse(filename string, buf *bytes.Buffer) error {
 	return nil
 }
 
+// checkPageGoroutine 按策略处理一个页面文件里的 go 语句。
+//
+// lineOffset 是"解析用的源码"与"用户看到的文件"之间的行差：main 文件在解析前
+// 被 setHeaderLine 吃掉了若干行 // 注释，需要补回去；// file= 引入的文件从磁盘
+// 原样解析，传 0。
+//
+// 只扫描页面自身的文件（main 与文件头 // file= 引入的文件），不扫描 import 的包：
+// 后者的源码由 ixgo 的 importer 读取，本包拿不到 AST。
+//
+// 这里刻意"宁可错杀"：形如 go func(){...}() + <-done 的写法其实是安全的，
+func checkPageGoroutine(pol string, fset *token.FileSet, file *ast.File, lineOffset int) error {
+	// goroutineAllow 完全放行，不做任何检查。
+	// 只应在页面确实于入口函数返回前 join 了所有 goroutine（channel / WaitGroup）
+	// 时使用；否则逃逸的 goroutine 会按 Ixgo 文档里列出的方式串数据、串方法，
+	// 甚至终止宿主进程。
+	if pol == "true" {
+		return nil
+	}
+	pos, found := findGoStmt(fset, file, lineOffset)
+	if !found {
+		return nil
+	}
+
+	// 未知取值：fail closed。
+	return fmt.Errorf("%s（go 语句起的 goroutine 会活过 Execute，Interp 归还后会被别的请求复用；确认页面在入口函数返回前 join 了所有 goroutine 时，可在文件头设 // goroutineAllow=true）", pos.String())
+}
+
+// findGoStmt 返回文件里第一个 go 语句的位置（行号已按 lineOffset 校正）。
+func findGoStmt(fset *token.FileSet, file *ast.File, lineOffset int) (token.Position, bool) {
+	var pos token.Position
+	ast.Inspect(file, func(n ast.Node) bool {
+		if pos.IsValid() {
+			return false
+		}
+		if gs, ok := n.(*ast.GoStmt); ok {
+			pos = fset.Position(gs.Pos())
+			return false
+		}
+		return true
+	})
+	if !pos.IsValid() {
+		return token.Position{}, false
+	}
+	pos.Line += lineOffset
+	return pos, true
+}
+
 // lookup 查找外部模块目录。
 // root 由 parse 闭包传入（解析时快照），不读取 T.rootPath，因此并发安全。
 func (T *Ixgo) lookup(root, path string) (dir string, found bool) {
@@ -363,17 +417,17 @@ func (T *Ixgo) lookup(root, path string) (dir string, found bool) {
 
 // Execute 执行入口函数并将结果写入 out。
 // 入口处加载一次 cur 快照并全程持有；Parse/Close 并发切换不影响本次调用。
-func (T *Ixgo) Execute(name string, out io.Writer, in ...any) (err error) {
+func (T *Ixgo) Execute(entryName string, out io.Writer, in ...any) (err error) {
 	var ctx context.Context
 	if len(in) > 0 {
 		if dot, ok := in[0].(vweb.DotContexter); ok {
 			ctx = dot.Context()
 		}
 	}
-	return T.ExecuteContext(ctx, name, out, in...)
+	return T.ExecuteContext(ctx, entryName, out, in...)
 }
 
-func (T *Ixgo) ExecuteContext(ctx context.Context, name string, out io.Writer, in ...any) (err error) {
+func (T *Ixgo) ExecuteContext(ctx context.Context, entryName string, out io.Writer, in ...any) (err error) {
 	if out == nil {
 		return errors.New("out writer is nil")
 	}
@@ -391,10 +445,10 @@ func (T *Ixgo) ExecuteContext(ctx context.Context, name string, out io.Writer, i
 		return errTemplateNotParse
 	}
 
-	name = entryname(rt.entryName, name)
+	entryName = entryname(rt.entryName, entryName)
 
 	// 借用独立 Interp 执行：同一快照上的多个 Execute 可并行，不再需要全局执行锁。
-	retn, err := rt.run(name, in...)
+	retn, err := rt.run(entryName, in...)
 	if err != nil {
 		return err
 	}
@@ -412,8 +466,8 @@ func (T *Ixgo) ExecuteContext(ctx context.Context, name string, out io.Writer, i
 		// 无返回值，正常
 	default:
 		// 暂时不显示无法识别类型
-		log.Printf("ixgo call %s returned unrecognized data type(%s)\n", name, reflect.TypeOf(rv).String())
-		return fmt.Errorf("ixgo call %s returned unrecognized data type: %T", name, rv)
+		log.Printf("ixgo call %s returned unrecognized data type(%s)\n", entryName, reflect.TypeOf(rv).String())
+		return fmt.Errorf("ixgo call %s returned unrecognized data type: %T", entryName, rv)
 	}
 	return err
 }

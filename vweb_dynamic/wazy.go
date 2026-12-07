@@ -26,10 +26,11 @@ import (
 	"github.com/samyfodil/wazy/api"
 	"github.com/samyfodil/wazy/component"
 	"github.com/samyfodil/wazy/imports/wasi_snapshot_preview1"
+	waziwasi "github.com/samyfodil/wazy/imports/wasip2"
 	"github.com/samyfodil/wazy/sys"
 )
 
-// Wazy 封装 wazy 运行时（wazero 的 API 兼容重写版），
+// Wazy 封装 wazy 运行时，支持 WebAssembly（Wasm）动态加载与执行。
 // 支持两种 guest 形态，按二进制 magic 自动分流：
 //
 //	core module（\0asm 01 00 00 00）
@@ -60,10 +61,9 @@ import (
 //     Close/Parse 持写锁，保证不会对已关闭的 Runtime/CompiledModule 继续使用。
 //   - Runtime 与 CompiledModule 本身支持并发 Instantiate。
 type Wazy struct {
-	mu        sync.RWMutex // 保护 runtime / cm / rootPath / pagePath / cache
-	rootPath  string       // 文件目录（用于 FS 挂载与编译缓存）
-	pagePath  string       // 文件路径（用于默认入口名推导）
-	entryName string       // 保留字段（与原结构兼容；入口名仍由 Execute 参数与 entryname 推导）
+	mu       sync.RWMutex // 保护 runtime / cm / rootPath / pagePath / cache
+	rootPath string       // 文件目录（用于 FS 挂载与编译缓存）
+	pagePath string       // 文件路径（用于默认入口名推导）
 
 	runtime wazy.Runtime
 	cm      wazy.CompiledModule
@@ -105,24 +105,49 @@ type Wazy struct {
 	// nil 时若 rootPath 非空则自动把 rootPath 挂到 "/"（与 core 形态一致）。
 	ComponentFS wazy.FSConfig
 
-	// ComponentHTTP 启用 wasi:http（服务端 incoming-handler / 客户端 outgoing-handler）。
-	ComponentHTTP bool
+	// ComponentInitialCWD 是 wasi:cli/environment 的 initial-cwd（空表示不报告）。
+	// 它只是一个「当前目录」标签，不授予任何访问权：相对路径能否打开仍取决于
+	// ComponentFS / rootPath 里的挂载。
+	ComponentInitialCWD string
+
+	// ComponentMaxResponseBytes 限制 guest 一次 HTTP 响应体可写入的字节数
+	// （wasi:http outgoing 的响应体，以及 ExecuteHTTP 的响应体）。0 = 不限。
+	//
+	// 与 MemoryLimitPages 同类的护栏：wazy 会把整个响应体缓冲在宿主内存里，
+	// 没有上限时一个死循环写 body 的 guest 能每秒吃掉 GB 级内存。
+	ComponentMaxResponseBytes int64
+
+	// ComponentWASITweak 在 componentWASIConfig() 生成默认配置之后调用，
+	// 用于覆盖上面具名字段没覆盖到的 WASI 细节：AllowTCP / AllowUDP、
+	// HTTPClient、WallClock、Dialer / ResolveIP / Listen / ListenPacket 等
+	// （见 github.com/samyfodil/wazy/imports/wasip2.WASIConfig）。
+	//
+	// cfg 一定非 nil，可直接改字段；每次 Execute / ExecuteHTTP 调用一次。
+	// 实现必须并发安全，并且不要在内部修改 T 的其它字段。
+	//
+	// 注意：AllowTCP / AllowUDP 由 ComponentNetwork 决定（零值 Auto 时只有
+	// sandboxie 页面被禁止），本钩子在其后调用，可再次改成任意值。
+	// 两者是**放行真实网络**的开关（无地址白名单，guest 可直连内网与云元数据），
+	// 需要地址级限制时在这里注入 Dialer / ResolveIP / Listen / ListenPacket。
+	ComponentWASITweak func(cfg *waziwasi.WASIConfig)
+
+	// ComponentNetwork 决定组件形态的 wasi:sockets（TCP/UDP）策略：
+	//
+	//	ComponentNetworkAuto（零值）：按页面名约定——SetPath 的 page 里带
+	//	  sandboxie（不区分大小写）的页面禁止真实网络，其余放行。放行侧与 core
+	//	  形态现状一致（wazy.go / wazero.go 的 wasip2 host 始终注册 sockets）。
+	//	ComponentNetworkAllow：无条件放行（忽略页面名）。d
+	//	ComponentNetworkDeny：无条件禁止——wasi:sockets 不注册，guest 一旦调用
+	//	  就在具体 iface+func 上 trap，错误里点名该接口。
+	//
+	// 「放行」= guest 可做 DNS 解析并直连任意地址（含内网、169.254.169.254
+	// 之类的云元数据），没有地址白名单；只应在信任 guest 时打开。
+	// ComponentWASITweak 在此策略之后调用，仍可覆盖。
+	ComponentNetwork ComponentNetworkMode
 
 	// Interpreter 强制使用解释器引擎（默认 false：wazy 自动选择，
 	// 平台支持编译器时用编译器，否则回退解释器）。仅供对比/调试使用。
 	Interpreter bool
-
-	// CloseOnContextDone 让 ctx 取消/超时时**主动关闭**当前 Module 实例，
-	// 对齐 wazero 的 RuntimeConfig.WithCloseOnContextDone(true) 语义。
-	//
-	// 默认 false（wazy 原生语义）：ctx 被取消后，guest 在下一个循环/函数入口
-	// 检查点中断；若此刻正卡在 host 函数（如 tf_call 进入一个阻塞的模板函数），
-	// 要等该函数返回、控制权回到 guest 才中断，且 Module 仍可用。
-	//
-	// 置 true 后，取消瞬间 Module 即被关闭：阻塞的 host 函数返回后，guest
-	// 调用立即以「module closed」失败，不再继续执行后续 guest 代码，
-	// 资源（wasip2 manager 持有的 fd/连接）也能更早回收。
-	CloseOnContextDone bool
 
 	// ---- 沙箱护栏（0/false 表示使用运行时默认值）----
 
@@ -137,7 +162,7 @@ type Wazy struct {
 	// 用于把「内存增长失败」提前到实例化阶段，代价是启动即占满。
 	MemoryCapacityFromMax bool
 
-	// CoreFeatures 覆盖启用的 WebAssembly 特性集；0 表示默认 api.CoreFeaturesV2。
+	// CoreFeatures 覆盖启用的 WebAssembly 特性集；0 表示默认 api.CoreFeaturesV3。
 	// wazy 额外支持 api.CoreFeaturesV3（GC / threads / 异常处理 / memory64 等），
 	// 开启后即可运行用到这些提案的 guest（wazero 目前只到 V2）。
 	CoreFeatures api.CoreFeatures
@@ -159,6 +184,24 @@ type Wazy struct {
 	//	  - guest 用 tf_root_handle() 取点对象
 	RootAsFirstArg bool
 }
+
+// ComponentNetworkMode 是组件形态的网络策略，对应 Wazy.ComponentNetwork。
+type ComponentNetworkMode uint8
+
+const (
+	// ComponentNetworkAuto（零值）按页面名约定：SetPath 的 page 里带
+	// "sandboxie"（不区分大小写，目录名或文件名均可）的页面**不**放行真实
+	// 网络，其余放行——放行侧对齐 core 形态（其 wasip2 host 始终注册
+	// wasi:sockets）。
+	ComponentNetworkAuto ComponentNetworkMode = iota
+
+	// ComponentNetworkAllow 无条件放行 TCP/UDP（忽略页面名）。
+	ComponentNetworkAllow
+
+	// ComponentNetworkDeny 无条件禁止：wasi:sockets / wasi:io/poll 的 socket
+	// 部分不注册，guest 一旦调用就在具体 iface+func 上 trap。
+	ComponentNetworkDeny
+)
 
 // Parse 从 io.Reader 解析并编译 WASM。
 // 若此前已解析过，会先安全关闭旧 Runtime 再编译新模块（可重入）。
@@ -248,7 +291,7 @@ func (T *Wazy) parse(calcWasm []byte) error {
 	// 「取消即关闭 Module」由 Wazy.CloseOnContextDone 在 ExecuteContext 里实现。
 	features := T.CoreFeatures
 	if features == 0 {
-		features = api.CoreFeaturesV2
+		features = api.CoreFeaturesV3
 	}
 	config = config.
 		WithDebugInfoEnabled(true).
@@ -372,14 +415,14 @@ func registerWazyPreopens(h *wasip2.Host, dirs map[string]string) error {
 
 // Execute 是 ExecuteContext 的便捷包装，使用 context.Background()，
 // 无法从外部取消；执行期间不会被请求级超时或取消中断。
-func (T *Wazy) Execute(name string, out io.Writer, in ...any) error {
+func (T *Wazy) Execute(entryName string, out io.Writer, in ...any) error {
 	var ctx context.Context
 	if len(in) > 0 {
 		if dot, ok := in[0].(vweb.DotContexter); ok {
 			ctx = dot.Context()
 		}
 	}
-	return T.ExecuteContext(ctx, name, out, in...)
+	return T.ExecuteContext(ctx, entryName, out, in...)
 }
 
 // ExecuteContext 同 Execute，但支持请求级 ctx 取消与超时。
@@ -390,7 +433,7 @@ func (T *Wazy) Execute(name string, out io.Writer, in ...any) error {
 // 并且模块仍然可用（等同于一次 trap），本函数在返回前统一关闭模块。
 //
 // in[0] 的语义由 T.RootAsFirstArg 控制（见 Wazy 结构体注释）。
-func (T *Wazy) ExecuteContext(ctx context.Context, name string, out io.Writer, in ...any) (err error) {
+func (T *Wazy) ExecuteContext(ctx context.Context, entryName string, out io.Writer, in ...any) (err error) {
 	if out == nil {
 		return errors.New("out writer is nil")
 	}
@@ -409,7 +452,7 @@ func (T *Wazy) ExecuteContext(ctx context.Context, name string, out io.Writer, i
 	}
 	// 组件形态：交给 wazy_component.go
 	if len(T.componentBytes) > 0 {
-		return T.executeComponent(ctx, name, out, in...)
+		return T.executeComponent(ctx, entryName, out, in...)
 	}
 	if T.cm == nil {
 		return errTemplateNotParse
@@ -447,15 +490,13 @@ func (T *Wazy) ExecuteContext(ctx context.Context, name string, out io.Writer, i
 	// 清 witgo hostCache：mod 关闭后不删除会随 module 数量线性泄漏。
 	defer witgo.ReleaseHost(mod)
 
-	// CloseOnContextDone：ctx 取消/超时即关闭本 Module（对齐 wazero 的
+	// ctx 取消/超时即关闭本 Module（对齐 wazero 的
 	// WithCloseOnContextDone）。关闭后仍在跑的 guest 调用会立即失败，
 	// 卡在 host 函数里的调用则在 host 函数返回后立刻结束，不再继续执行 guest 代码。
-	if T.CloseOnContextDone {
-		stop := context.AfterFunc(ctx, func() {
-			_ = mod.Close(context.Background())
-		})
-		defer stop()
-	}
+	stop := context.AfterFunc(ctx, func() {
+		_ = mod.Close(context.Background())
+	})
+	defer stop()
 
 	if T.envTable != nil {
 		defer T.envTable.setErr(mod, nil)
@@ -503,7 +544,7 @@ func (T *Wazy) ExecuteContext(ctx context.Context, name string, out io.Writer, i
 	if mod.IsClosed() {
 		return fmt.Errorf("module closed by proc_exit during _initialize/_start; "+
 			"command-style guest cannot export entry %q (build a wasip2 component/`_initialize` guest instead)",
-			entryname(name, T.pagePath))
+			entryname(entryName, T.pagePath))
 	}
 
 	host, err := witgo.NewHost(mod)
@@ -537,13 +578,13 @@ func (T *Wazy) ExecuteContext(ctx context.Context, name string, out io.Writer, i
 		}
 	}
 
-	name = entryname(name, T.pagePath)
+	entryName = entryname(entryName, T.pagePath)
 	var body []byte
-	if cerr := host.Call(ctx, name, &body, flatIn...); cerr != nil {
+	if cerr := host.Call(ctx, entryName, &body, flatIn...); cerr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return fmt.Errorf("call entry %q cancelled: %w", name, ctxErr)
+			return fmt.Errorf("call entry %q cancelled: %w", entryName, ctxErr)
 		}
-		return fmt.Errorf("call entry %q: %w", name, cerr)
+		return fmt.Errorf("call entry %q: %w", entryName, cerr)
 	}
 
 	if len(body) > 0 {

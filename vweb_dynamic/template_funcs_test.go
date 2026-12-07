@@ -49,7 +49,7 @@ func Test_Template_DotIsArgs(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	var out bytes.Buffer
-	if err := tp.Execute("", &out, "hello"); err != nil {
+	if err := tp.Execute("", &out, "hello", "Welcome"); err != nil {
 		t.Fatalf("execute: %v", err)
 	}
 	if got, want := out.String(), "first=hello"; got != want {

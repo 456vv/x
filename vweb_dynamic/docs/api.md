@@ -26,15 +26,7 @@ func ExtendPackage(name string, deputy template.FuncMap)
 | `ParseFile(path string) error` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `Execute(name string, out io.Writer, in ...any) error` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `ExecuteContext(ctx context.Context, name string, out io.Writer, in ...any) error` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `Close() error` | — | ✅ | ✅ | ✅ | ✅ | ✅ |
-
-`Template` 没有 `Close`：它只持有 `*template.Template`，没有外部资源。
-
-通用行为：
-
-- `out == nil` → 错误；`ctx` 已取消 → 直接返回 `ctx.Err()`。
-- `in[0]` 若实现 `vweb.DotContexter`，`Execute` 会从中取 `ctx` 再调 `ExecuteContext`。
-- `Execute` 的 `name` 语义**各引擎不同**，见 [engines.md](engines.md)。
+| `Close() error` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 ## Template
 
@@ -47,6 +39,7 @@ func (T *Template) ParseText(name, content string) error
 func (T *Template) ParseFile(path string) error
 func (T *Template) Execute(name string, out io.Writer, in ...any) error
 func (T *Template) ExecuteContext(ctx context.Context, name string, out io.Writer, in ...any) error
+func (T *Template) Close() error
 ```
 
 - `Execute` 忽略 `name`，执行解析时的整份模板。
@@ -80,7 +73,24 @@ type Ixgo struct {
 	// 单个已解析页面同时执行的入口函数上限（每个快照的 Interp 池）。
 	// <=0 时取 GOMAXPROCS 并夹在 2..16。
 	MaxConcurrency int
+
+	// 页面里出现 go 语句时的处理方式，零值 GoroutineReject。
+	// 未知取值按 GoroutineReject 处理（fail closed）。
+	GoroutinePolicy GoroutinePolicy
 }
+
+// 三态：拒绝 / 只告警 / 放行。
+type GoroutinePolicy int
+
+const (
+	GoroutineReject GoroutinePolicy = iota // 零值，默认：Parse* 返回 ErrPageGoroutine
+	GoroutineWarn                          // log.Printf 告警，照常解析
+	GoroutineAllow                         // 完全放行
+)
+
+// Parse* 在页面（含 // file= 引入的文件）里发现 go 语句、且策略为 GoroutineReject
+// 时返回的错误，带 file:line:col。
+var ErrPageGoroutine = errors.New("vweb_dynamic: page source must not start goroutines")
 
 func (T *Ixgo) SetPath(root, page string)
 func (T *Ixgo) Parse(r io.Reader) error
@@ -222,6 +232,19 @@ type Wazy struct {
 	ComponentArgs   []string
 	ComponentFS     wazy.FSConfig
 	ComponentHTTP   bool
+
+	// 组件形态的 wasi:sockets（TCP/UDP）策略：零值 Auto 按页面名约定
+	// （pagePath 带 sandboxie 的页面禁止真实网络，其余放行）；
+	// ComponentNetworkAllow / ComponentNetworkDeny 强制覆盖。
+	ComponentNetwork ComponentNetworkMode
+
+	// 组件形态的 WASI 细项（对应 waziwasi.WASIConfig.InitialCWD / MaxResponseBytes）
+	ComponentInitialCWD       string
+	ComponentMaxResponseBytes int64
+
+	// ComponentWASITweak 在默认配置生成后调用，可覆盖任意 WASIConfig 字段
+	// （AllowTCP/AllowUDP、HTTPClient、WallClock、Dialer 等）。每次 Execute 调用一次。
+	ComponentWASITweak func(cfg *waziwasi.WASIConfig)
 }
 
 func (T *Wazy) SetPath(root, page string)
@@ -230,6 +253,7 @@ func (T *Wazy) ParseText(name, content string) error
 func (T *Wazy) ParseFile(p string) error
 func (T *Wazy) Execute(name string, out io.Writer, in ...any) error
 func (T *Wazy) ExecuteContext(ctx context.Context, name string, out io.Writer, in ...any) error
+func (T *Wazy) ExecuteHTTP(w http.ResponseWriter, r *http.Request) error
 func (T *Wazy) Close() error
 
 // ComponentInstanceExports 实例化一次组件并返回全部导出名（排序去重）。
@@ -239,6 +263,29 @@ func (T *Wazy) ComponentInstanceExports(ctx context.Context) ([]string, error)
 
 - 组件默认入口名是 `render`；入口名写错时错误里带可用导出列表。
 - `ComponentFS` 为 nil 时，若 `rootPath` 非空则挂载到 guest 的 `/`。
+- `ComponentHTTP` 只覆盖两条路：guest **导入** `wasi:http/outgoing-handler`
+  时由 `Execute` 驱动；guest **导出** `wasi:http/incoming-handler` 时由
+  `ExecuteHTTP` 驱动（当成 `http.Handler` 用，每次调用一个独立实例）。
+- `ComponentMaxResponseBytes` 是护栏：wazy 会把整个响应体缓冲在宿主内存里，
+  0 表示不限。
+- 其余 WASI 细节（`HTTPClient`/`WallClock`/`Dialer`/`ResolveIP`/`Listen`…）
+  走 `ComponentWASITweak`，本包不逐个做成字段：这些多是测试注入口。
+- 网络（`AllowTCP`/`AllowUDP`）由 `ComponentNetwork` 统一决定，它排在
+  `ComponentWASITweak` 之前，所以钩子仍可覆盖：
+
+  | 取值 | 行为 |
+  |---|---|
+  | `ComponentNetworkAuto`（零值） | `SetPath` 的 page 里带 `sandboxie`（不区分大小写，目录名/文件名均可）的页面禁止，其余放行 |
+  | `ComponentNetworkAllow` | 无条件放行 TCP/UDP |
+  | `ComponentNetworkDeny` | 无条件禁止：`wasi:sockets` 不注册，guest 调用即 trap |
+
+  「放行」没有地址白名单：guest 可做 DNS 并直连任意地址（含内网与云元数据），
+  只应在信任 guest 时使用；需要地址级限制时用 `ComponentWASITweak` 注入
+  `Dialer`/`ResolveIP`/`Listen`/`ListenPacket`。该策略只作用于**组件**形态，
+  core module（`wazy.go`/`wazero.go` 的 `wasip2` host）一直是注册 `wasi:sockets` 的。
+- 「禁止」时不仅 `AllowTCP`/`AllowUDP` 关闭，`ComponentHTTP` 下
+  `wasi:http/outgoing-handler` 也会被拦（宿主注入拒绝出网的 `HTTPClient`，
+  错误为 `errComponentNetworkDenied`）；`ExecuteHTTP`（incoming）不受影响。
 
 ## 错误
 
@@ -246,6 +293,7 @@ func (T *Wazy) ComponentInstanceExports(ctx context.Context) ([]string, error)
 |---|---|
 | `out writer is nil` | `Execute*` 传了 `nil` writer |
 | `the template has not been parsed yet` | 未 `Parse` 或已 `Close` 就 `Execute` |
+| `ErrPageGoroutine`（`errors.Is`） | `Ixgo.Parse*` 在页面源码里发现 `go` 语句，且 `GoroutinePolicy` 为 `GoroutineReject`（零值） |
 | `wazero 不支持 WebAssembly 组件模型（component）…` | `Wazero.Parse*` 收到 component |
 | `module closed by proc_exit during _initialize/_start …` | WASM 的 `_start` 里 `proc_exit(0)` 关闭了模块 |
 | `component 没有导出入口 %q；可用导出：…` | 组件入口名不存在 |

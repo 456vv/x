@@ -17,7 +17,7 @@ go get github.com/456vv/x/vweb_dynamic
 var p vweb_dynamic.<Engine>   // 1. 选引擎
 p.SetPath(root, page)         // 2. 指定根目录与页面路径（用于 file= 与入口名推导）
 p.ParseFile(path)             // 3. 解析（Parse / ParseText 同义）
-defer p.Close()               // 6. 释放（Template 引擎没有 Close）
+defer p.Close()               // 6. 释放
 p.Execute(entry, out, in...)  // 4. 执行入口（可并发）
 p.ExecuteContext(ctx, ...)    // 5. 需要取消/超时用这个
 ```
@@ -33,12 +33,17 @@ p.ExecuteContext(ctx, ...)    // 5. 需要取消/超时用这个
 页面 `wwwroot/hello.tmpl`：
 
 ```tmpl
+//单一参数
+Hello, {{.}}
+```
+
+```tmpl
+//多个参数
 Hello, {{index . 0}}
 {{ if . }}{{ Len . }}{{ end }}
 ```
-
-说明：**模板点就是 `Execute` 的可变参数组成的 `[]any`**，所以取第一个参数要写 `{{index . 0}}`；
-`Len .` 拿到的是「参数个数」。`Len` 来自全局 `TemplateFunc`，无需自己实现。
+说明：**模板点就是 `Execute` 的可变参数组成的 `[]any` 多个参数**，所以取第一个参数要写 `{{index . 0}}`；
+`Len .` 拿到的是「参数个数」。`Len` 来自全局 `TemplateFunc`，无需自己实现。如果 `len([]any)==1` 则直接使用 `{{.}}`取得对象。
 
 ```go
 package main
@@ -85,7 +90,7 @@ func Main(dot any) string {
 
 ```go
 func init() {
-	vweb_dynamic.TemplateFunc["Str"] = func(v any) string { return fmt.Sprint(v) }
+	vweb_dynamic.ExtendPackage("Str",func(v any) string { return fmt.Sprint(v) }}
 }
 ```
 

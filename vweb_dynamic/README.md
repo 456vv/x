@@ -33,8 +33,7 @@ page.Execute("", &out, dot)               // 执行入口（并发安全）
 
 ## 六个引擎，一套接口
 
-所有引擎都实现同样的六个方法，**切换引擎只改一个类型名**（`Template` 没有 `Close`，
-它不持有外部资源）：
+所有引擎都实现同样的六个方法，**切换引擎只改一个类型名**：
 
 ```go
 SetPath(root, page string)
@@ -43,7 +42,7 @@ ParseText(name, content string) error
 ParseFile(path string) error
 Execute(name string, out io.Writer, in ...any) error
 ExecuteContext(ctx context.Context, name string, out io.Writer, in ...any) error
-Close() error // Template 除外
+Close() error
 ```
 
 | 引擎 | 页面是什么 | 入口返回 | 运行时依赖 | 隔离能力 |
@@ -75,11 +74,12 @@ if err := tp.ParseFile("./wwwroot/index.tmpl"); err != nil {
 
 var out bytes.Buffer
 // Template 忽略入口名参数，执行整份文件模板；
-// 模板点是 Execute 的可变参数（[]any），单个参数用 {{index . 0}} 取
+// 模板点是 Execute 的可变参数（[]any），单个参数用 {{.}} 取，多参数用{{index . 0}} 
 if err := tp.Execute("", &out, "World"); err != nil {
 	log.Fatal(err)
 }
-fmt.Println(out.String()) // 模板内容：Hello, {{index . 0}}
+defer tp.Close()
+fmt.Println(out.String()) // 模板内容：Hello, {{.}}
 ```
 
 **② Go 页面**（页面就是 Go 源码，可 `import "this"` 调模板函数）：

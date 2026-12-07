@@ -67,7 +67,7 @@ func (T *Template) Parse(r io.Reader) error {
 
 	// 解析文件头和主体数据
 	l := fileHeaderLine(buf)
-	h := templateHeader(l)
+	h := parseTemplateHeader(l)
 	libs, err := h.OpenFile(T.rootPath, T.pagePath)
 	if err != nil {
 		return err
@@ -92,7 +92,7 @@ func (T *Template) Parse(r io.Reader) error {
 	return err
 }
 
-func (T *Template) Execute(name string, out io.Writer, in ...any) error {
+func (T *Template) Execute(entryName string, out io.Writer, in ...any) error {
 	var ctx context.Context
 	if len(in) > 0 {
 		if dot, ok := in[0].(vweb.DotContexter); ok {
@@ -101,10 +101,10 @@ func (T *Template) Execute(name string, out io.Writer, in ...any) error {
 	}
 	// 注意：这里必须展开 in，否则 ExecuteContext 会再包一层，
 	// 模板点变成 [[arg...]]（与其它五个引擎的行为不一致）。
-	return T.ExecuteContext(ctx, name, out, in...)
+	return T.ExecuteContext(ctx, entryName, out, in...)
 }
 
-func (T *Template) ExecuteContext(ctx context.Context, name string, out io.Writer, in ...any) error {
+func (T *Template) ExecuteContext(ctx context.Context, entryName string, out io.Writer, in ...any) error {
 	if out == nil {
 		return errors.New("out writer is nil")
 	}
@@ -125,12 +125,22 @@ func (T *Template) ExecuteContext(ctx context.Context, name string, out io.Write
 	defer cancel()
 
 	// 执行模板
+	var inArg any = in
 	if len(in) > 0 {
 		if dot, ok := in[0].(vweb.DotContexter); ok {
 			dot.WithContext(context.WithValue(ctx, "Template", &TemplateExtend{Template: T.t}))
 		}
+		if len(in) == 1 {
+			inArg = in[0]
+		}
 	}
-	return T.t.ExecuteTemplate(out, T.fileName, in)
+
+	return T.t.ExecuteTemplate(out, T.fileName, inArg)
+}
+
+func (T *Template) Close() error {
+	T.t = nil
+	return nil
 }
 
 // templateFuncs 过滤出签名能被 text/template 接受的函数。

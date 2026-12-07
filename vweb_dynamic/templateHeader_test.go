@@ -9,14 +9,14 @@ func Test_templateHeader1(t *testing.T) {
 		"file=a1.v",
 		"file=b1.v",
 	}
-	fh := templateHeader(lines)
+	fh := parseTemplateHeader(lines)
 	if len(fh.File) != 2 {
 		t.Fatalf("引入文件长度不正确")
 	}
 }
 
 func Test_TemplateHeader_OpenFile(t *testing.T) {
-	th := &TemplateHeader{
+	th := &templateHeader{
 		File: []string{
 			"a1.v",
 			"b1.v",

@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"sort"
 	"strings"
 
@@ -51,29 +52,97 @@ func isComponentBin(b []byte) bool {
 }
 
 // componentWASIConfig 由 Wazy 的组件字段生成 WASIConfig。
-// 零值语义：stdio 丢弃、env/args 空、FS 挂 rootPath（若有）、不启用 http。
+// 零值语义：stdio 丢弃、env/args/cwd 空、FS 挂 rootPath（若有）、不启用 http；
+// 网络（AllowTCP / AllowUDP）按 T.ComponentNetwork 决定——零值 Auto 时
+// pagePath 带 sandboxie 的页面不放行，其余放行（见 Wazy.componentAllowNetwork）。
+// 最后调用 T.ComponentWASITweak（若有）覆盖剩余细节，包括上面的网络开关。
 func (T *Wazy) componentWASIConfig() waziwasi.WASIConfig {
 	cfg := waziwasi.WASIConfig{
-		Stdout:     T.ComponentStdout,
-		Stderr:     T.ComponentStderr,
-		Stdin:      T.ComponentStdin,
-		Env:        T.ComponentEnv,
-		Args:       T.ComponentArgs,
-		EnableHTTP: T.ComponentHTTP,
+		Stdout:           T.ComponentStdout,
+		Stderr:           T.ComponentStderr,
+		Stdin:            T.ComponentStdin,
+		Env:              T.ComponentEnv,
+		Args:             T.ComponentArgs,
+		InitialCWD:       T.ComponentInitialCWD,
+		FS:               T.ComponentFS,
+		MaxResponseBytes: T.ComponentMaxResponseBytes,
 	}
+
+	if T.componentAllowNetwork() {
+		cfg.AllowTCP = true
+		cfg.AllowUDP = true
+		cfg.EnableHTTP = true
+	}
+
 	if cfg.Stdout == nil {
 		cfg.Stdout = io.Discard
 	}
 	if cfg.Stderr == nil {
 		cfg.Stderr = io.Discard
 	}
-	if T.ComponentFS != nil {
-		cfg.FS = T.ComponentFS
-	} else if T.rootPath != "" {
+	if cfg.FS == nil && T.rootPath != "" {
 		// 与 core 形态一致：rootPath 挂到 guest 的 "/"
 		cfg.FS = wazy.NewFSConfig().WithDirMount(T.rootPath, "/")
 	}
+	if T.ComponentWASITweak != nil {
+		T.ComponentWASITweak(&cfg)
+	}
+	if !cfg.EnableHTTP {
+		cfg.HTTPClient = &http.Client{Transport: denyAllTransport{}}
+	}
 	return cfg
+}
+
+// errComponentNetworkDenied 是「组件网络被禁止」时 outgoing HTTP 的返回错误。
+var errComponentNetworkDenied = errors.New(
+	"组件网络已禁止（页面名含 sandboxie，或 Wazy.ComponentNetwork = ComponentNetworkDeny）：" +
+		"宿主拒绝 wasi:http/outgoing-handler 的出网请求")
+
+// denyAllTransport 让 wasi:http/outgoing-handler 的每次出网请求立刻失败，
+// 但仍允许组件用自己的 incoming-handler（ExecuteHTTP）对外提供响应。
+type denyAllTransport struct{}
+
+func (denyAllTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errComponentNetworkDenied
+}
+
+// componentSandboxieMarker 是「沙箱演示页」在 pagePath 里的标记（比较时忽略大小写）。
+const componentSandboxieMarker = "sandboxie"
+
+// isSandboxiePage 判断页面是否属于沙箱演示页。
+//
+// 判据：SetPath 传进来的 page（相对 rootPath 的页面路径）里出现 sandboxie，
+// 不区分大小写，"\" 与 "/" 都视为分隔符（Windows 下 pagePath 可能用 "\"，
+// 而 path.Base 只认 "/"，故这里自己归一化后按整条路径匹配——sandboxie 既可能
+// 出现在文件名，也可能出现在目录名）。
+func isSandboxiePage(pagePath string) bool {
+	if pagePath == "" {
+		return false
+	}
+	p := pagePath
+	if strings.ContainsRune(p, '\\') {
+		p = strings.ReplaceAll(p, `\`, "/")
+	}
+	return strings.Contains(strings.ToLower(p), componentSandboxieMarker)
+}
+
+// componentAllowNetwork 决定本次组件实例化是否放行真实网络（wasi:sockets 的
+// TCP/UDP）。语义见 Wazy.ComponentNetwork：
+//
+//	ComponentNetworkAllow → 放行；
+//	ComponentNetworkDeny  → 禁止；
+//	Auto（零值）          → 按页面名约定：sandboxie 页面禁止，其余放行。
+//
+// 调用方持有 T.mu 读锁（pagePath 受该锁保护），因此这里直接读字段是安全的。
+func (T *Wazy) componentAllowNetwork() bool {
+	switch T.ComponentNetwork {
+	case ComponentNetworkAllow:
+		return true
+	case ComponentNetworkDeny:
+		return false
+	default:
+		return !isSandboxiePage(T.pagePath)
+	}
 }
 
 // componentCallOptions 组装一次组件实例化所需的全部 Option。
@@ -314,13 +383,11 @@ func (T *Wazy) executeComponent(ctx context.Context, name string, out io.Writer,
 	}
 	defer inst.Close(context.Background())
 
-	// CloseOnContextDone：取消即关闭实例（对齐 wazero 的 WithCloseOnContextDone 语义）。
-	if T.CloseOnContextDone {
-		stop := context.AfterFunc(ctx, func() {
-			_ = inst.Close(context.Background())
-		})
-		defer stop()
-	}
+	// 取消即关闭实例（对齐 wazero 的 WithCloseOnContextDone 语义）。
+	stop := context.AfterFunc(ctx, func() {
+		_ = inst.Close(context.Background())
+	})
+	defer stop()
 
 	entry := name
 	if entry == "" {
@@ -406,3 +473,110 @@ func (T *Wazy) executeComponent(ctx context.Context, name string, out io.Writer,
 // errComponentUnsupported 由 Wazero 在遇到组件二进制时返回。
 var errComponentUnsupported = errors.New(
 	"wazero 不支持 WebAssembly 组件模型（component）：请改用 Wazy，或把 guest 编成 core module（wasip1 / wasip2-core）")
+
+// ExecuteHTTP 用 r 驱动组件导出的 wasi:http/incoming-handler，把 guest 产生的响应
+// 写进 w —— 也就是把 *Wazy 当成一个 net/http.Handler 使用。
+//
+// 前提：
+//   - guest 是组件形态（component）；
+//   - T.ComponentHTTP == true；
+//   - guest 导出 wasi:http/incoming-handler（wasi:http 服务端 world）。
+//
+// 三个前提任一不满足时，本函数**还没写 w**，直接返回对应错误，调用方可自行决定
+// 状态码；满足之后 guest 执行失败（含 guest 自己报的 error-code）由 wazy 就地写
+// 500 + 错误文本，此时返回的错误只适合记日志。
+//
+// 语义：
+//   - 每次调用新建一个组件实例（与 Execute 一致），返回前关闭；同一 *Wazy 上的
+//     ExecuteHTTP 可并发，各自独立实例；
+//   - 请求取消沿用 r.Context()；T.CloseOnContextDone 打开时取消即关闭实例；
+//   - 响应体大小上限见 T.ComponentMaxResponseBytes。
+//
+// 需要 http.Handler 时可自行包一层：
+//
+//	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+//		if err := wz.ExecuteHTTP(w, r); err != nil {
+//			log.Printf("component http: %v", err)
+//		}
+//	})
+func (T *Wazy) ExecuteHTTP(w http.ResponseWriter, r *http.Request) error {
+	if w == nil {
+		return errors.New("response writer is nil")
+	}
+	if r == nil {
+		return errors.New("request is nil")
+	}
+	ctx := r.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+
+	T.mu.RLock()
+	defer T.mu.RUnlock()
+
+	if T.runtime == nil {
+		return errTemplateNotParse
+	}
+	if len(T.componentBytes) == 0 {
+		return errHTTPNotComponent
+	}
+
+	if !T.componentAllowNetwork() {
+		return errHTTPDisabled
+	}
+
+	call := newComponentCallCtx()
+	defer call.release()
+
+	inst, err := component.Instantiate(ctx, T.runtime, T.componentBytes, T.componentCallOptions(call)...)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("instantiate component cancelled: %w", ctxErr)
+		}
+		return fmt.Errorf("instantiate component: %w", err)
+	}
+	defer inst.Close(context.Background())
+
+	// 取消即关闭实例（对齐 Execute 的语义）。
+	stop := context.AfterFunc(ctx, func() {
+		_ = inst.Close(context.Background())
+	})
+	defer stop()
+
+	// 预检导出：不在导出表里时此时还没写 w，能给出可读的错误并列出可用导出。
+	if len(inst.InstanceExports()) > 0 {
+		exports := T.componentExports(inst)
+		found := false
+		for _, n := range exports {
+			if strings.HasPrefix(n, httpIncomingHandlerExport) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("%w；可用导出：%v", errHTTPNoHandler, exports)
+		}
+	}
+
+	// wazy 的 Handler 负责把请求合成 incoming-request 资源、调用 guest 的
+	// handle、再把响应写回 w（失败统一 500）。它不返回 error，故此处只看导出。
+	waziwasi.Handler(inst).ServeHTTP(w, r)
+	return nil
+}
+
+// executeHTTP 相关错误
+var (
+	errHTTPNotComponent = errors.New(
+		"wasi:http/incoming-handler 只有组件形态（component）支持：core module 请用 Execute")
+	errHTTPDisabled = errors.New(
+		"wasi:http 未启用：请设置 Wazy.ComponentNetwork = Wazy.ComponentNetworkAllow")
+	errHTTPNoHandler = errors.New(
+		"组件没有导出 wasi:http/incoming-handler（组件未按 wasi:http 服务端 world 编译？）")
+)
+
+// httpIncomingHandlerExport 是组件导出 wasi:http 服务端回调时使用的导出名前缀。
+// 实际名字可能带版本（"wasi:http/incoming-handler@0.2.3"），故按前缀匹配。
+const httpIncomingHandlerExport = "wasi:http/incoming-handler"

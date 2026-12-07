@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/samyfodil/wazy"
+	waziwasi "github.com/samyfodil/wazy/imports/wasip2"
 )
 
 // componentWasm 是 component 形态的 fixture：源码 testdata/wwwroot/wazy/template.wat，
@@ -229,7 +232,6 @@ func Test_component_CloseOnContextDone(t *testing.T) {
 
 	var w Wazy
 	w.RootAsFirstArg = true
-	w.CloseOnContextDone = true
 	w.SetPath("testdata/wwwroot/", componentWasm)
 	if err := w.ParseFile(componentWasm); err != nil {
 		t.Fatalf("parse component: %v", err)
@@ -292,6 +294,252 @@ func Test_component_Stdout(t *testing.T) {
 	if stderr.Len() != 0 {
 		t.Fatalf("stderr = %q, want empty", stderr.String())
 	}
+}
+
+// componentHTTPWasm 是导出 wasi:http/incoming-handler 的组件 fixture，
+// 由同目录的 Go 源码编出来（见 testdata/wwwroot/wazy/http-incoming/readme.md）：
+// 每次请求把 method + path-with-query 写成 text/plain 200 响应体
+// "method=Method::<M> path=<pathQ>\n"。
+const componentHTTPWasm = "testdata/wwwroot/wazy/http-incoming.wasm"
+
+// Test_component_ExecuteHTTP 断言把组件当 net/http.Handler 用：
+// ExecuteHTTP 驱动 guest 的 wasi:http/incoming-handler 并回写响应。
+// 表驱动覆盖 method / path-with-query 原样穿过 ABI（含 query、空路径）。
+func Test_component_ExecuteHTTP(t *testing.T) {
+	if _, err := os.Stat(componentHTTPWasm); err != nil {
+		t.Skipf("%s 不存在，跳过", componentHTTPWasm)
+	}
+
+	var w Wazy
+	w.SetPath("testdata/wwwroot/", componentHTTPWasm)
+	if err := w.ParseFile(componentHTTPWasm); err != nil {
+		t.Fatalf("parse component: %v", err)
+	}
+	defer w.Close()
+
+	cases := []struct {
+		method, target, want string
+	}{
+		{"GET", "/greet?name=wazy", "method=Method::Get path=/greet?name=wazy\n"},
+		{"GET", "/", "method=Method::Get path=/\n"},
+		{"POST", "/a/b/c", "method=Method::Post path=/a/b/c\n"},
+		{"DELETE", "/x?y=2&z=3", "method=Method::Delete path=/x?y=2&z=3\n"},
+		{"PUT", "/p", "method=Method::Put path=/p\n"},
+		{"PATCH", "/patch", "method=Method::Patch path=/patch\n"},
+	}
+	for _, tc := range cases {
+		// 同一个 *Wazy 反复调用：每次一个独立实例。
+		for i := 0; i < 2; i++ {
+			rec := httptest.NewRecorder()
+			if err := w.ExecuteHTTP(rec, httptest.NewRequest(tc.method, tc.target, nil)); err != nil {
+				t.Fatalf("%s %s #%d: %v", tc.method, tc.target, i, err)
+			}
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s %s: status = %d, want 200", tc.method, tc.target, rec.Code)
+			}
+			if ct := rec.Header().Get("content-type"); ct != "text/plain" {
+				t.Fatalf("%s %s: content-type = %q, want text/plain", tc.method, tc.target, ct)
+			}
+			if got := rec.Body.String(); got != tc.want {
+				t.Fatalf("%s %s: body = %q, want %q", tc.method, tc.target, got, tc.want)
+			}
+		}
+	}
+
+	// 覆盖 wazy 的 http.Handler 用法（带 body 的 POST）。
+	h := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if err := w.ExecuteHTTP(rw, r); err != nil {
+			http.Error(rw, err.Error(), http.StatusBadGateway)
+		}
+	})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/handler?q=1", strings.NewReader("x")))
+	if got, want := rec.Body.String(), "method=Method::Post path=/handler?q=1\n"; got != want {
+		t.Fatalf("body = %q, want %q", got, want)
+	}
+}
+
+// Test_component_ExecuteHTTP_preconditions 覆盖 ExecuteHTTP 的三个前置错误：
+// 未 Parse、core module 在写响应之前返回。
+func Test_component_ExecuteHTTP_preconditions(t *testing.T) {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/", nil)
+
+	var zero Wazy
+	if err := zero.ExecuteHTTP(rec, req); !errors.Is(err, errTemplateNotParse) {
+		t.Fatalf("未 Parse: err = %v, want %v", err, errTemplateNotParse)
+	}
+	if err := zero.ExecuteHTTP(nil, req); err == nil {
+		t.Fatal("nil writer 必须报错")
+	}
+	if err := zero.ExecuteHTTP(rec, nil); err == nil {
+		t.Fatal("nil request 必须报错")
+	}
+
+	// core module：没有 incoming-handler 一说。
+	if _, err := os.Stat(wazyTestWasm); err == nil {
+		var core Wazy
+		core.SetPath("testdata/wwwroot/", "wazero/add.wasm")
+		if err := core.ParseFile("testdata/wwwroot/wazero/add.wasm"); err != nil {
+			t.Fatalf("parse core module: %v", err)
+		}
+		defer core.Close()
+		if err := core.ExecuteHTTP(rec, req); !errors.Is(err, errHTTPNotComponent) {
+			t.Fatalf("core module: err = %v, want %v", err, errHTTPNotComponent)
+		}
+	}
+
+	// 组件但没开 ComponentHTTP。
+	componentAvailable(t)
+	var w Wazy
+	w.ComponentNetwork = ComponentNetworkDeny
+	w.SetPath("testdata/wwwroot/", componentWasm)
+	if err := w.ParseFile(componentWasm); err != nil {
+		t.Fatalf("parse component: %v", err)
+	}
+	defer w.Close()
+	if err := w.ExecuteHTTP(rec, req); !errors.Is(err, errHTTPDisabled) {
+		t.Fatalf("未开 ComponentHTTP: err = %v, want %v", err, errHTTPDisabled)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("前置错误不应写响应体，got %q", rec.Body.String())
+	}
+}
+
+// Test_component_WASITweak 覆盖 WASI 逃生口：
+// 钩子能看到具名字段生成的默认值（stdio 已兜底为非 nil、FS 已挂 rootPath），
+// 并能覆盖任意字段（这里把 stdout 从 io.Discard 换成 buffer）。
+func Test_component_WASITweak(t *testing.T) {
+	if _, err := os.Stat(componentStdoutWasm); err != nil {
+		t.Skipf("%s 不存在，跳过", componentStdoutWasm)
+	}
+
+	var stdout bytes.Buffer
+	var seen waziwasi.WASIConfig
+	var w Wazy
+	w.RootAsFirstArg = true
+	w.ComponentInitialCWD = "/work"
+	w.ComponentMaxResponseBytes = 1 << 20
+	w.ComponentEnv = []string{"FOO=bar"}
+	w.ComponentWASITweak = func(cfg *waziwasi.WASIConfig) {
+		seen = *cfg
+		cfg.Stdout = &stdout // 覆盖默认的 io.Discard
+	}
+	w.SetPath("testdata/wwwroot/", componentStdoutWasm)
+	if err := w.ParseFile(componentStdoutWasm); err != nil {
+		t.Fatalf("parse component: %v", err)
+	}
+	defer w.Close()
+
+	var out bytes.Buffer
+	if err := w.Execute("render", &out, &tinyGoPage{Title: "<Hello>"}); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+
+	// 钩子看到的默认值
+	if seen.InitialCWD != "/work" {
+		t.Errorf("InitialCWD = %q, want /work", seen.InitialCWD)
+	}
+	if seen.MaxResponseBytes != 1<<20 {
+		t.Errorf("MaxResponseBytes = %d, want %d", seen.MaxResponseBytes, 1<<20)
+	}
+	if len(seen.Env) != 1 || seen.Env[0] != "FOO=bar" {
+		t.Errorf("Env = %v, want [FOO=bar]", seen.Env)
+	}
+	if seen.Stdout == nil || seen.Stderr == nil {
+		t.Error("stdio 在钩子执行前应已兜底为非 nil（io.Discard）")
+	}
+	if seen.FS == nil {
+		t.Error("rootPath 应已挂到 FS（钩子执行前）")
+	}
+
+	// 钩子覆盖生效：guest 写 stdout 落到被覆盖的 writer。
+	if got, want := stdout.String(), "<Hello>"; got != want {
+		t.Fatalf("stdout = %q, want %q", got, want)
+	}
+	if got, want := out.String(), "<Hello>"; got != want {
+		t.Fatalf("body = %q, want %q", got, want)
+	}
+}
+
+// Test_component_NetworkPolicy 校验组件形态的 wasi:sockets 策略：
+// 零值 Auto 按页面名约定（sandboxie 页面禁止真实网络），Allow/Deny 强制覆盖；
+// 并且 ComponentWASITweak 在策略之后调用，仍能翻回去。
+//
+// 这里只调 componentWASIConfig()，不起 guest，所以不需要 wasm fixture。
+func Test_component_NetworkPolicy(t *testing.T) {
+	cases := []struct {
+		name  string
+		mode  ComponentNetworkMode
+		page  string
+		wantT bool
+	}{
+		{"auto/普通页面", ComponentNetworkAuto, "wazy/add.wasm", true},
+		{"auto/空 pagePath", ComponentNetworkAuto, "", true},
+		{"auto/文件名带 sandboxie", ComponentNetworkAuto, "wazy/sandboxie.wasm", false},
+		{"auto/大小写", ComponentNetworkAuto, "wazy/SANDBOXIE.wasm", false},
+		{"auto/目录名带 sandboxie", ComponentNetworkAuto, "sandboxie/hello.wasm", false},
+		{"auto/Windows 分隔符", ComponentNetworkAuto, `wazy\sandboxie.wasm`, false},
+		{"auto/前导斜杠", ComponentNetworkAuto, "/wazy/sandboxie-x/add.wasm", false},
+		{"allow/沙箱页也放行", ComponentNetworkAllow, "wazy/sandboxie.wasm", true},
+		{"deny/普通页面也禁止", ComponentNetworkDeny, "wazy/add.wasm", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var w Wazy
+			w.ComponentNetwork = c.mode
+			w.SetPath("testdata/wwwroot/", c.page)
+			cfg := w.componentWASIConfig()
+			if cfg.AllowTCP != c.wantT || cfg.AllowUDP != c.wantT {
+				t.Fatalf("AllowTCP=%v AllowUDP=%v, want %v/%v",
+					cfg.AllowTCP, cfg.AllowUDP, c.wantT, c.wantT)
+			}
+		})
+	}
+
+	t.Run("tweak 在策略之后", func(t *testing.T) {
+		var w Wazy // Auto + 沙箱页 → 默认禁止
+		w.SetPath("testdata/wwwroot/", "wazy/sandboxie.wasm")
+		w.ComponentWASITweak = func(cfg *waziwasi.WASIConfig) {
+			cfg.AllowTCP = true // 显式翻回去
+		}
+		cfg := w.componentWASIConfig()
+		if !cfg.AllowTCP || cfg.AllowUDP {
+			t.Fatalf("AllowTCP=%v AllowUDP=%v, want true/false（钩子只改了 TCP）",
+				cfg.AllowTCP, cfg.AllowUDP)
+		}
+	})
+
+	// 组件形态默认不再「一律禁止网络」：普通页面 AllowTCP/AllowUDP 均为 true，
+	// 与 core 形态（wasip2 host 始终注册 wasi:sockets）保持一致。
+	t.Run("默认放行", func(t *testing.T) {
+		var w Wazy
+		cfg := w.componentWASIConfig()
+		if !cfg.AllowTCP || !cfg.AllowUDP {
+			t.Fatalf("AllowTCP=%v AllowUDP=%v, want true/true", cfg.AllowTCP, cfg.AllowUDP)
+		}
+		if cfg.HTTPClient != nil {
+			t.Error("放行时不应替换 HTTPClient（nil = wazy 用 http.DefaultClient）")
+		}
+	})
+
+	// 禁止联网时 wasi:http/outgoing-handler 也必须一起掐掉，
+	// 否则 EnableHTTP 会绕过 AllowTCP/AllowUDP 直接出网。
+	t.Run("禁止时 outgoing HTTP 也被拦截", func(t *testing.T) {
+		var w Wazy
+		w.SetPath("testdata/wwwroot/", "wazy/sandboxie.wasm")
+		cfg := w.componentWASIConfig()
+		if cfg.AllowTCP || cfg.AllowUDP {
+			t.Fatalf("AllowTCP=%v AllowUDP=%v, want false/false", cfg.AllowTCP, cfg.AllowUDP)
+		}
+
+		if cfg.HTTPClient == nil || cfg.HTTPClient.Transport == nil {
+			t.Fatal("禁止联网时应注入拒绝出网的 HTTPClient")
+		}
+		if _, err := cfg.HTTPClient.Get("http://127.0.0.1:1/"); !errors.Is(err, errComponentNetworkDenied) {
+			t.Fatalf("outgoing err = %v, want errComponentNetworkDenied", err)
+		}
+	})
 }
 
 // Test_isComponentBin 校验 magic 判断。

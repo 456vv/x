@@ -23,6 +23,7 @@ var tp vweb_dynamic.Template
 tp.SetPath("./wwwroot/", "index.tmpl")
 tp.ParseFile("./wwwroot/index.tmpl")
 tp.Execute("", &out, dot) // 入口名参数被忽略
+tp.Close()
 ```
 
 ### 语法块（`format`）
@@ -59,8 +60,10 @@ end
 - `Execute(name, ...)` 的 `name` **被忽略**：执行的是 `ParseText` 的 name / `ParseFile` 的
   文件名对应的模板。
 - **模板点 = `Execute` 的可变参数组成的 `[]any`**。所以：
-  - `Execute("", &out, dot)` → 模板里取它要写 `{{index . 0}}`；
+  - `Execute("", &out, dot, dot2)` → 多参数在模板里取它要写 `{{index . 0}}`；
   - `range .` 会遍历各个参数；`Len .` 得到参数个数。
+  - `Execute("", &out, dot)` → 单参数模板里取它要写 `{{.}}`；
+
 - `TemplateFunc` 里**签名不合法的函数会被跳过**（`Parse` 前过滤）：`text/template` 要求
   「1 个返回值，或 2 个且第二个是 `error`」，所以默认表里的 `Recv`（`(T,bool)`）、
   `Register`/`Delete`（0 返回值）在模板里是**未定义**的；`TrySend`/`Set` 之类 1 返回值的仍然可用。
@@ -106,6 +109,7 @@ p.MaxConcurrency = 8          // 可选：每个快照的 Interp 池上限
 p.SetPath("./wwwroot/igop", "pkg1.go")
 p.ParseFile("./wwwroot/igop/pkg1.go")
 p.Execute("", &out, 42)       // 入口由文件头 // entryName= 指定
+p.Close()
 ```
 
 页面示例（`pkg1.go`）：
@@ -129,8 +133,7 @@ func abc(in any) string {
 
 - **模板函数直接按名字调用**（`ixgo.RegisterExternal`），不需要 `import "this"`。
 - `import` 的包从 `<rootPath>/src/<import path>` 找（`SetPath` 的 root 就是 GoPath）。
-- 入口：文件头 `entryName` 优先；否则把 `Execute` 的 `name` 当**文件名**推导
-  （`x.go` → `X`，无扩展名 → `Main`）。所以**建议总用 `entryName`**。
+- 入口：文件头 `entryName` 优先；否则把 `Execute`方法的参数 `entryName` 当函数调用入口。
 - 返回值 → 输出：`string` / `[]byte` / `io.Reader` / `fmt.Stringer` / `nil`；
   其它类型会返回 `ixgo call %s returned unrecognized data type` 错误。
 - **并发**：`SetPath` 与 `Execute` 可并发；`Parse*` 原子发布新快照（失败保留旧快照）；
@@ -139,7 +142,21 @@ func abc(in any) string {
 - `MaxConcurrency <= 0` 时取 `GOMAXPROCS` 并夹在 2..16（池太大有耗尽 ixgo icall 槽位的
   风险，槽位耗尽时 ixgo 会 `log.Fatalf`）。
 - 同一个 Interp 被复用时，页面**包级变量会跨请求保留**；不同 Interp 之间互不共享。
-- 页面代码不要让 goroutine 逃逸出入口函数（Interp 归还后可能被别的请求借用）。
+- **页面代码不要让 goroutine 逃逸出入口函数。** ixgo 把 `go` 语句编译成真正的 goroutine，
+  而 `RunFunc` 不会等它结束：`Execute` 一返回 Interp 就归还池子，逃逸的 goroutine 会和
+  下一个借到该 Interp 的请求并发读写同一份包级变量/函数表/icall 桩位。
+
+  `Parse*` 在 AST 阶段按 `p.GoroutinePolicy` 处理页面里的 `go` 语句：
+
+  ```go
+  p.GoroutinePolicy = vweb_dynamic.GoroutineReject // 零值，默认：返回 ErrPageGoroutine
+  p.GoroutinePolicy = vweb_dynamic.GoroutineWarn   // 只告警（log.Printf），照常解析
+  p.GoroutinePolicy = vweb_dynamic.GoroutineAllow  // 完全放行
+  ```
+
+  `GoroutineReject` 的错误带 `file:line:col`，可用 `errors.Is(err, ErrPageGoroutine)` 判断；
+  存量页面建议先上 `GoroutineWarn` 观察日志，确认页面在返回前 join 了所有 goroutine
+  （channel / WaitGroup）之后再切到 `GoroutineAllow` 或改回默认。未知取值按 `GoroutineReject` 处理。
 
 ---
 
@@ -152,6 +169,7 @@ var p vweb_dynamic.Yaegi
 p.SetPath("./wwwroot", "yagei/y1.go")
 p.ParseFile("./wwwroot/yagei/y1.go")
 p.Execute("", &out, dot)
+p.Close()
 ```
 
 页面示例（`y1.go`）：
@@ -177,7 +195,7 @@ func main(a interface{}) string {
 要点：
 
 - 模板函数通过 **`import "this"`** 调用（`this` 是内部注入的包，内容是 `TemplateFunc`）。
-- 入口：文件头 `entryName` 优先；否则把 `Execute` 的 `name` 当文件名推导（同上）。
+- 入口：文件头 `entryName` 优先；否则把 `Execute`方法的参数 `entryName` 当函数调用入口。
 - 返回值 → 输出：`string` / `[]byte` / `io.Reader` / `fmt.Stringer` / `nil`；
   **最后一个返回值是 `error` 时优先处理**；无法识别的类型只记日志、不报错。
 - 入口函数是惰性求值的（首次调用时 `Eval`，之后缓存）。
@@ -207,6 +225,7 @@ p.Host = &vweb_dynamic.Yaegi2Host{} // 可选：安全模式（零值即安全�
 p.SetPath("./wwwroot", "index.go")
 if err := p.ParseFile("./wwwroot/index.go"); err != nil { ... }
 p.Execute("Main", &out, dot)
+p.Close()
 ```
 
 页面示例：
@@ -223,6 +242,7 @@ func Main(in any) string { return this.Str(in) }
 要点：
 
 - 模板函数：`import "this"`（声明桩自动生成，调用走宿主原生函数表）。
+- 入口：文件头 `entryName` 优先；否则把 `Execute`方法的参数 `entryName` 当函数调用入口。
 - 入口包装：页面里的函数会被自动包装导出（`VwebDynamicEntry*`），`Execute` 用页面函数名
   调用；入口名同样「文件头 `entryName` 优先」。
 - 返回值 → 输出：`string` / `[]byte` / `io.Reader` / `fmt.Stringer`；`error` 优先；
@@ -290,7 +310,9 @@ func Main(in any) string { return this.Str(in) }
 | `CoreFeatures`（可开 Wasm 3.0） | ❌ | ✅ |
 | 只读编译缓存 | ❌ | ✅ |
 | `CloseOnContextDone`（取消即关闭） | 默认开启 | 可选开关 |
-| 组件 stdio/env/args/FS | — | ✅ |
+| 组件 stdio/env/args/FS/cwd | — | ✅ |
+| 组件 WASI 逃生口（`ComponentWASITweak`） | — | ✅ |
+| `ExecuteHTTP`（组件当 `http.Handler`） | — | ✅ |
 | `ComponentInstanceExports(ctx)` | — | ✅ |
 
 ---
@@ -306,4 +328,3 @@ func Main(in any) string { return this.Str(in) }
 | 并发 Execute | ✅ | ✅（池） | ✅ | ✅ | ✅ | ✅ |
 | ctx 能中断执行 | ❌ | ❌（仅入口检查） | ❌（仅 Eval 期） | ⚠️ 需安全模式 + Cancel | ✅ | ✅（可选更强） |
 | 沙箱 | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ |
-| 首次 Parse 有一次性初始化 | — | ✅（注册外部函数） | ✅（生成 this 包） | ✅（生成 this 桩） | — | — |

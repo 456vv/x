@@ -255,14 +255,14 @@ func (T *Wazero) parse(calcWasm []byte) error {
 
 // Execute 是 ExecuteContext 的便捷包装，使用 context.Background()，
 // 无法从外部取消；执行期间不会被请求级超时或取消中断。
-func (T *Wazero) Execute(name string, out io.Writer, in ...any) error {
+func (T *Wazero) Execute(entryName string, out io.Writer, in ...any) error {
 	var ctx context.Context
 	if len(in) > 0 {
 		if dot, ok := in[0].(vweb.DotContexter); ok {
 			ctx = dot.Context()
 		}
 	}
-	return T.ExecuteContext(ctx, name, out, in...)
+	return T.ExecuteContext(ctx, entryName, out, in...)
 }
 
 // ExecuteContext 同 Execute，但支持请求级 ctx 取消与超时。
@@ -272,7 +272,7 @@ func (T *Wazero) Execute(name string, out io.Writer, in ...any) error {
 // 并让所有挂起的 Guest 调用返回 context.Canceled / context.DeadlineExceeded。
 //
 // in[0] 的语义由 T.RootAsFirstArg 控制（见 Wazero 结构体注释）。
-func (T *Wazero) ExecuteContext(ctx context.Context, name string, out io.Writer, in ...any) (err error) {
+func (T *Wazero) ExecuteContext(ctx context.Context, entryName string, out io.Writer, in ...any) (err error) {
 	if out == nil {
 		return errors.New("out writer is nil")
 	}
@@ -371,7 +371,7 @@ func (T *Wazero) ExecuteContext(ctx context.Context, name string, out io.Writer,
 	if mod.IsClosed() {
 		return fmt.Errorf("module closed by proc_exit during _initialize/_start; "+
 			"command-style guest cannot export entry %q (build a wasip2 component/`_initialize` guest instead)",
-			entryname(name, T.pagePath))
+			entryname(entryName, T.pagePath))
 	}
 
 	host, err := witgo.NewHost(mod)
@@ -405,13 +405,13 @@ func (T *Wazero) ExecuteContext(ctx context.Context, name string, out io.Writer,
 		}
 	}
 
-	name = entryname(name, T.pagePath)
+	entryName = entryname(entryName, T.pagePath)
 	var body []byte
-	if cerr := host.Call(ctx, name, &body, flatIn...); cerr != nil {
+	if cerr := host.Call(ctx, entryName, &body, flatIn...); cerr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return fmt.Errorf("call entry %q cancelled: %w", name, ctxErr)
+			return fmt.Errorf("call entry %q cancelled: %w", entryName, ctxErr)
 		}
-		return fmt.Errorf("call entry %q: %w", name, cerr)
+		return fmt.Errorf("call entry %q: %w", entryName, cerr)
 	}
 
 	if len(body) > 0 {

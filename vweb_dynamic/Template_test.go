@@ -23,7 +23,7 @@ func Test_templateHeader(t *testing.T) {
 		},
 	}
 	for _, v := range tests {
-		th := templateHeader(v.content)
+		th := parseTemplateHeader(v.content)
 		if len(th.File) != v.length {
 			t.Fatal("error")
 		}
@@ -45,17 +45,17 @@ func Test_shdtHeader_openFile(t *testing.T) {
 		pagePath = "/template/1.tmpl"
 	)
 	tests := []struct {
-		th     TemplateHeader
+		th     templateHeader
 		length int
 	}{
-		{th: TemplateHeader{File: []string{"./2.tmpl", "./3.tmpl", "/template/5.tmpl"}}, length: 3},
-		{th: TemplateHeader{File: []string{"./2.tmpl", "./3.tmpl", "/6.tmpl"}}, length: 0},                      // "/6.tmpl" 该文件不存在
-		{th: TemplateHeader{File: []string{"./2.tmpl", "/../3.tmpl", "/template/5.tmpl"}}, length: 0},           // "/../3.tmpl" 等于 "/3.tmpl" ，该文件不存在
-		{th: TemplateHeader{File: []string{"./2.tmpl", "./../template/5.tmpl", "/template/5.tmpl"}}, length: 2}, // "./../5.tmpl" 等于 "/5.tmpl"
-		{th: TemplateHeader{File: []string{"./2.tmpl", "../template/5.tmpl", "/template/5.tmpl"}}, length: 2},   // "../5.tmpl" 等于 "/5.tmpl"
-		{th: TemplateHeader{File: []string{"./2.tmpl", "../template/5.tmpl", "/"}}, length: 0},                  // "/" 表示是根目录 "./test/wwwroot"，不是文件。
-		{th: TemplateHeader{File: []string{"./2.tmpl", "../template/5.tmpl", "../../"}}, length: 0},             // "../../" 表示是根目录 "./test/wwwroot"，因为不能跨越根目录。同时也不是一个有效的文件。
-		{th: TemplateHeader{File: []string{"./2.tmpl", "3.tmpl", "t.bw"}}, length: 3},
+		{th: templateHeader{File: []string{"./2.tmpl", "./3.tmpl", "/template/5.tmpl"}}, length: 3},
+		{th: templateHeader{File: []string{"./2.tmpl", "./3.tmpl", "/6.tmpl"}}, length: 0},                      // "/6.tmpl" 该文件不存在
+		{th: templateHeader{File: []string{"./2.tmpl", "/../3.tmpl", "/template/5.tmpl"}}, length: 0},           // "/../3.tmpl" 等于 "/3.tmpl" ，该文件不存在
+		{th: templateHeader{File: []string{"./2.tmpl", "./../template/5.tmpl", "/template/5.tmpl"}}, length: 2}, // "./../5.tmpl" 等于 "/5.tmpl"
+		{th: templateHeader{File: []string{"./2.tmpl", "../template/5.tmpl", "/template/5.tmpl"}}, length: 2},   // "../5.tmpl" 等于 "/5.tmpl"
+		{th: templateHeader{File: []string{"./2.tmpl", "../template/5.tmpl", "/"}}, length: 0},                  // "/" 表示是根目录 "./test/wwwroot"，不是文件。
+		{th: templateHeader{File: []string{"./2.tmpl", "../template/5.tmpl", "../../"}}, length: 0},             // "../../" 表示是根目录 "./test/wwwroot"，因为不能跨越根目录。同时也不是一个有效的文件。
+		{th: templateHeader{File: []string{"./2.tmpl", "3.tmpl", "t.bw"}}, length: 3},
 	}
 	for index, v := range tests {
 		m, err := v.th.OpenFile(rootPath, pagePath)
@@ -67,28 +67,28 @@ func Test_shdtHeader_openFile(t *testing.T) {
 
 func Test_Template_format(t *testing.T) {
 	tests := []struct {
-		th      TemplateHeader
+		th      templateHeader
 		content string
 		result  string
 	}{
 		{
-			th:      TemplateHeader{DelimLeft: "{{", DelimRight: "}}"},
+			th:      templateHeader{DelimLeft: "{{", DelimRight: "}}"},
 			content: "{{\n.\n}}1234{{\n.\n}}",
 			result:  "{{.}}1234{{.}}",
 		}, {
-			th:      TemplateHeader{DelimLeft: "{{", DelimRight: "}}"},
+			th:      templateHeader{DelimLeft: "{{", DelimRight: "}}"},
 			content: "{{\n.\n}}1234\n{{.}}",
 			result:  "{{.}}1234\n{{.}}",
 		}, {
-			th:      TemplateHeader{DelimLeft: "{{", DelimRight: "}}"},
+			th:      templateHeader{DelimLeft: "{{", DelimRight: "}}"},
 			content: "{{\n.\n}}1234{{.}}",
 			result:  "{{.}}1234{{.}}",
 		}, {
-			th:      TemplateHeader{DelimLeft: "{{", DelimRight: "}}"},
+			th:      templateHeader{DelimLeft: "{{", DelimRight: "}}"},
 			content: "{{\r\n.\r\n}}\r\n1234\n{{.}}",
 			result:  "{{.}}\r\n1234\n{{.}}",
 		}, {
-			th:      TemplateHeader{DelimLeft: "#*", DelimRight: "*#"},
+			th:      templateHeader{DelimLeft: "#*", DelimRight: "*#"},
 			content: "111#*\n.\n*#3333",
 			result:  "111#*.*#3333",
 		},
@@ -104,20 +104,20 @@ func Test_Template_format(t *testing.T) {
 
 func Test_Template_loadTmpl(t *testing.T) {
 	tests := []struct {
-		th      TemplateHeader
+		th      templateHeader
 		content map[string]string
 		result  string
 		err     bool
 	}{
 		{
-			th:      TemplateHeader{DelimLeft: "{{", DelimRight: "}}"},
+			th:      templateHeader{DelimLeft: "{{", DelimRight: "}}"},
 			content: map[string]string{"1.tmpl": "{{define \"1.tmpl\"}}1111111{{end}}", "2.tmpl": "{{define \"2.tmpl\"}}222222{{end}}"},
 		}, {
-			th:      TemplateHeader{DelimLeft: "{{", DelimRight: "}}"},
+			th:      templateHeader{DelimLeft: "{{", DelimRight: "}}"},
 			content: map[string]string{"1.tmpl": "{{define \"1.tmpl\"}}1111111{{end}}", "2.tmpl": "{{define \"2.tmpl\"}}222222"},
 			err:     true,
 		}, {
-			th:      TemplateHeader{DelimLeft: "{{", DelimRight: "}}"},
+			th:      templateHeader{DelimLeft: "{{", DelimRight: "}}"},
 			content: map[string]string{"1.tmpl": "{{define \"1.tmpl\"}}1111111{{end}}", "2.tmpl": "222222222"},
 		},
 	}
