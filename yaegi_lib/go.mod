@@ -10,7 +10,7 @@ require (
 	github.com/456vv/verifycode v1.0.3
 	github.com/456vv/vforward/v2 v2.1.0
 	github.com/456vv/vmap/v2 v2.4.2
-	github.com/456vv/vweb/v3 v3.5.4
+	github.com/456vv/vweb/v3 v3.5.5
 	github.com/456vv/x/db v0.0.0-20261110121736-c4bdc0a4bdfe
 	github.com/456vv/x/smtp v0.0.0-20261110121736-c4bdc0a4bdfe
 	github.com/456vv/x/sqltable v0.0.0-20261110121736-c4bdc0a4bdfe
@@ -27,6 +27,7 @@ require (
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
 	github.com/golang/freetype v0.0.0-20170609003504-e2365dfdc4a0 // indirect
 	github.com/issue9/assert/v2 v2.3.2 // indirect
+	github.com/issue9/assert/v4 v4.3.1 // indirect
 	github.com/libp2p/go-reuseport v0.4.0 // indirect
 	github.com/mattn/go-sqlite3 v1.14.53 // indirect
 	github.com/tidwall/match v1.2.0 // indirect

@@ -14,8 +14,8 @@ github.com/456vv/vforward/v2 v2.1.0 h1:q0QtvDrRaVKj2IbUur5uhdW8B+Lya/puOgHOG2OuS
 github.com/456vv/vforward/v2 v2.1.0/go.mod h1:TCjkcLFNWP3VhWUPCE2XHTwsjis81Cw9rGEEJgv00o0=
 github.com/456vv/vmap/v2 v2.4.2 h1:vJM3ZhAwEUN/xMpgQmSuCq2Rt+5NlGqRxP2PUuU33KI=
 github.com/456vv/vmap/v2 v2.4.2/go.mod h1:25oK4FlXxB+UigJYIyx4e1AZ48lja+1rQHKOjgtIEUw=
-github.com/456vv/vweb/v3 v3.5.4 h1:E7WU9pbRKb9/5AjTplZwE9v3UbcGQLrfBveQYlnKCls=
-github.com/456vv/vweb/v3 v3.5.4/go.mod h1:hBtxaq5jgN6i95kTSOmB7/K1SU3WawDyr97ZyCX8iQs=
+github.com/456vv/vweb/v3 v3.5.5 h1:tdkQ4nUCqJPFE6Err+kkKla5MsNebYm1om/E05NMs1Y=
+github.com/456vv/vweb/v3 v3.5.5/go.mod h1:/4LjAcrcJsozJMyuvkfK1VfxlsXARJ0iOtmnloNBujc=
 github.com/456vv/x/db v0.0.0-20261110121736-c4bdc0a4bdfe h1:LHtk8Fy02DVebQDGwoUVmh/Fskrvf5PGDCDWulGfynA=
 github.com/456vv/x/db v0.0.0-20261110121736-c4bdc0a4bdfe/go.mod h1:72/qi8zqSWDr8JkjYR94WU7lqcp6DmvzXNoGmxEQFk8=
 github.com/456vv/x/smtp v0.0.0-20261110121736-c4bdc0a4bdfe h1:0FtDRHE8kbWQzeFDG6m1mS1RDSObdrqYmRVlXYuQd8M=
