@@ -1,0 +1,42 @@
+goos: windows
+goarch: amd64
+pkg: github.com/456vv/x/vweb_dynamic
+cpu: Intel(R) Core(TM) i7-4700MQ CPU @ 2.40GHz
+BenchmarkWasmReuse/wazero/reuse=off/noop-8    	     516	    427142 ns/op	  510928 B/op	     110 allocs/op
+BenchmarkWasmReuse/wazero/reuse=off/noop-8    	     588	    490820 ns/op	  510934 B/op	     110 allocs/op
+BenchmarkWasmReuse/wazero/reuse=off/noop-8    	     517	    457676 ns/op	  510936 B/op	     110 allocs/op
+BenchmarkWasmReuse/wazero/reuse=off/page8-8   	     458	    536078 ns/op	  511842 B/op	     163 allocs/op
+BenchmarkWasmReuse/wazero/reuse=off/page8-8   	     452	    516835 ns/op	  511837 B/op	     163 allocs/op
+BenchmarkWasmReuse/wazero/reuse=off/page8-8   	     421	    547514 ns/op	  511837 B/op	     163 allocs/op
+BenchmarkWasmReuse/wazero/reuse=off/page256-8 	     100	   2030067 ns/op	  525778 B/op	    1895 allocs/op
+BenchmarkWasmReuse/wazero/reuse=off/page256-8 	      97	   2064082 ns/op	  525785 B/op	    1895 allocs/op
+BenchmarkWasmReuse/wazero/reuse=off/page256-8 	     100	   2055276 ns/op	  525775 B/op	    1895 allocs/op
+BenchmarkWasmReuse/wazero/reuse=on/noop-8     	    2227	    117679 ns/op	   12080 B/op	      10 allocs/op
+BenchmarkWasmReuse/wazero/reuse=on/noop-8     	    2205	    114709 ns/op	   12080 B/op	      10 allocs/op
+BenchmarkWasmReuse/wazero/reuse=on/noop-8     	    2163	    116342 ns/op	   12080 B/op	      10 allocs/op
+BenchmarkWasmReuse/wazero/reuse=on/page8-8    	    1239	    188828 ns/op	   12978 B/op	      63 allocs/op
+BenchmarkWasmReuse/wazero/reuse=on/page8-8    	    1348	    188952 ns/op	   12978 B/op	      63 allocs/op
+BenchmarkWasmReuse/wazero/reuse=on/page8-8    	    1329	    188188 ns/op	   12978 B/op	      63 allocs/op
+BenchmarkWasmReuse/wazero/reuse=on/page256-8  	     148	   1652468 ns/op	   26886 B/op	    1795 allocs/op
+BenchmarkWasmReuse/wazero/reuse=on/page256-8  	     144	   1617701 ns/op	   26887 B/op	    1795 allocs/op
+BenchmarkWasmReuse/wazero/reuse=on/page256-8  	     146	   1529416 ns/op	   26887 B/op	    1795 allocs/op
+BenchmarkWasmReuse/wazy/reuse=off/noop-8      	    1580	    152540 ns/op	   10162 B/op	      78 allocs/op
+BenchmarkWasmReuse/wazy/reuse=off/noop-8      	    1678	    152650 ns/op	   10147 B/op	      78 allocs/op
+BenchmarkWasmReuse/wazy/reuse=off/noop-8      	    1629	    164111 ns/op	    9823 B/op	      78 allocs/op
+BenchmarkWasmReuse/wazy/reuse=off/page8-8     	    1072	    233409 ns/op	   11229 B/op	     131 allocs/op
+BenchmarkWasmReuse/wazy/reuse=off/page8-8     	    1362	    177996 ns/op	   10942 B/op	     131 allocs/op
+BenchmarkWasmReuse/wazy/reuse=off/page8-8     	    1322	    222609 ns/op	   10743 B/op	     131 allocs/op
+BenchmarkWasmReuse/wazy/reuse=off/page256-8   	     152	   1565648 ns/op	   26423 B/op	    1863 allocs/op
+BenchmarkWasmReuse/wazy/reuse=off/page256-8   	     153	   1551036 ns/op	   26410 B/op	    1863 allocs/op
+BenchmarkWasmReuse/wazy/reuse=off/page256-8   	     148	   1554644 ns/op	   26471 B/op	    1863 allocs/op
+BenchmarkWasmReuse/wazy/reuse=on/noop-8       	    3580	     69489 ns/op	    1691 B/op	      13 allocs/op
+BenchmarkWasmReuse/wazy/reuse=on/noop-8       	    3561	     69700 ns/op	    1691 B/op	      13 allocs/op
+BenchmarkWasmReuse/wazy/reuse=on/noop-8       	    3540	     68250 ns/op	    1692 B/op	      13 allocs/op
+BenchmarkWasmReuse/wazy/reuse=on/page8-8      	    1924	    124653 ns/op	    2590 B/op	      66 allocs/op
+BenchmarkWasmReuse/wazy/reuse=on/page8-8      	    1948	    123956 ns/op	    2591 B/op	      66 allocs/op
+BenchmarkWasmReuse/wazy/reuse=on/page8-8      	    1660	    123878 ns/op	    2592 B/op	      66 allocs/op
+BenchmarkWasmReuse/wazy/reuse=on/page256-8    	     166	   1453394 ns/op	   16557 B/op	    1798 allocs/op
+BenchmarkWasmReuse/wazy/reuse=on/page256-8    	     166	   1501837 ns/op	   16557 B/op	    1798 allocs/op
+BenchmarkWasmReuse/wazy/reuse=on/page256-8    	     166	   1444217 ns/op	   16557 B/op	    1798 allocs/op
+PASS
+ok  	github.com/456vv/x/vweb_dynamic	19.566s

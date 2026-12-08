@@ -1,15 +1,25 @@
 // render.go — vweb_dynamic WASI env 桥使用示例（TinyGo）
 //
-// 编译：
-//   tinygo build -o render.wasm -target=wasip2 general.go
+// 编译（wasip1 + c-shared：只导入 wasi_snapshot_preview1，导出 _initialize）：
+//
+//	set WASMOPT=<binaryen>/wasm-opt            （TinyGo 的 wasm 目标需要 Binaryen）
+//	tinygo build -no-debug -o render.wasm -target=wasip1 -buildmode=c-shared general.go
+//
+// 注意：-target=wasip2 会产出 **component**，而组件不允许裸 env 导入，
+// 本文件的 tf_* 桥用不了；要 wasip2 的 core module 请参考 wazy/general.go 的说明。
 //
 // 宿主侧：
 //   w := &vweb_dynamic.Wazero{RootAsFirstArg: true}
 //   w.ParseFile("render.wasm")
 //   w.Execute("Main", out, pointObject)
 //
-// 入口 Main 返回 (ptr, len)，匹配 host.Call(&body []byte) 的 unflatten 路径。
+// 入口 Main 返回指向 (ptr, len) 描述符的指针，匹配 host.Call(&body []byte)
+// 的 unflatten 路径（//go:wasmexport 只允许一个返回值）。
 // 宿主程序的完整示例见文件末尾第 9 节。
+//
+// 批量取数：列表/表格请用 tf_root_json（任意结构 → JSON）或 tf_root_i64
+// （整数切片 → []int64，零解析），见第 2 节 helper 与 renderBatch；逐项
+// tf_root_get 在 256 项时是 768 次宿主调用，并行还会被全局锁拖慢。
 
 package main
 
@@ -21,7 +31,8 @@ import (
 )
 
 // # 编译
-// tinygo build -o testdata/wwwroot/wazero/render.wasm -target=wasip2 testdata/wwwroot/wazero/general.go
+// set WASMOPT=<binaryen>/wasm-opt
+// tinygo build -no-debug -o testdata/wwwroot/wazero/render.wasm -target=wasip1 -buildmode=c-shared testdata/wwwroot/wazero/general.go
 
 // ===========================================================================
 // 1. host 导出符号（模块名固定为 "env"）
@@ -71,6 +82,14 @@ func tfRootSetPath(rootHandle uint64, pathPtr, pathLen, valPtr, valLen uint32) i
 
 //go:wasmimport env tf_root_call
 func tfRootCall(rootHandle uint64, methodPtr, methodLen, argsPtr, argsLen uint32) uint64
+
+// ---- 批量取数（一次调用拿整段，替代逐项 tf_root_get）----
+
+//go:wasmimport env tf_root_json
+func tfRootJSON(rootHandle uint64, pathPtr, pathLen, outPtr, outCap uint32) int32
+
+//go:wasmimport env tf_root_i64
+func tfRootI64(rootHandle uint64, pathPtr, pathLen, outPtr, outCap uint32) int32
 
 // ===========================================================================
 // 2. 基础 helper
@@ -272,6 +291,85 @@ func rootSetPath(root uint64, path string, val any) error {
 	return nil
 }
 
+// ---------------------------------------------------------------------------
+// 批量取数 helper（tf_root_json / tf_root_i64）
+//
+// 逐项取值的成本是「每项 3 次宿主调用」：
+//     tf_root_get(切片, i) → tf_stringify 探测 → tf_stringify 写入
+// 256 项就是 768 次调用，而且每次都抢宿主 env 句柄表的全局锁，并行时会互相拖慢。
+//
+// 两个批量接口把「整段数据」压成**一次**调用：
+//     tf_root_json  任意值 → JSON（宿主侧反射 + 序列化 + 写回，一步完成）
+//     tf_root_i64   整数切片 → 连续 int64（零解析）
+//
+// 接收缓冲做成包级变量（高水位复用），第二次起就是一次调用。
+// ---------------------------------------------------------------------------
+
+var (
+	batchJSONBuf []byte  // tf_root_json 的接收缓冲
+	batchI64Buf  []int64 // tf_root_i64 的接收缓冲
+)
+
+// ptrOfI64 取 []int64 首元素地址，作为 Canonical ABI 的 ptr。
+func ptrOfI64(b []int64) uint32 {
+	if len(b) == 0 {
+		return 0
+	}
+	return uint32(uintptr(unsafe.Pointer(&b[0])))
+}
+
+// rootJSON 取 path 指向的整段值的 JSON（path 为空表示整个 root）。
+//
+// 写回语义与 tf_stringify_json 一致：outCap 不够时只返回需要的字节数，
+// 这里按返回值扩容后重试一次。返回的切片指向包级缓冲，**只在下一次调用前有效**。
+func rootJSON(root uint64, path string) ([]byte, error) {
+	if root == 0 {
+		return nil, errors.New("tf_root_json: no root")
+	}
+	pb := []byte(path)
+	n := tfRootJSON(root, ptrOf(pb), uint32(len(pb)), ptrOf(batchJSONBuf), uint32(cap(batchJSONBuf)))
+	if n == -1 {
+		return nil, lastError()
+	}
+	if cap(batchJSONBuf) < int(n) {
+		batchJSONBuf = make([]byte, n)
+		n = tfRootJSON(root, ptrOf(pb), uint32(len(pb)), ptrOf(batchJSONBuf), uint32(len(batchJSONBuf)))
+		if n == -1 {
+			return nil, lastError()
+		}
+		if int(n) > cap(batchJSONBuf) {
+			return nil, errors.New("tf_root_json: need more space")
+		}
+	}
+	return batchJSONBuf[:n], nil
+}
+
+// rootI64 取 path 指向的整数切片，展开成 []int64（零解析）。
+//
+// 返回值是元素个数：count*8 字节已写进 batchI64Buf；容量不足时只回个数，
+// 这里扩容后重试一次。返回的切片指向包级缓冲，只在下一次调用前有效。
+func rootI64(root uint64, path string) ([]int64, error) {
+	if root == 0 {
+		return nil, errors.New("tf_root_i64: no root")
+	}
+	pb := []byte(path)
+	n := tfRootI64(root, ptrOf(pb), uint32(len(pb)), ptrOfI64(batchI64Buf), uint32(cap(batchI64Buf)*8))
+	if n == -1 {
+		return nil, lastError()
+	}
+	if cap(batchI64Buf) < int(n) {
+		batchI64Buf = make([]int64, n)
+		n = tfRootI64(root, ptrOf(pb), uint32(len(pb)), ptrOfI64(batchI64Buf), uint32(len(batchI64Buf)*8))
+		if n == -1 {
+			return nil, lastError()
+		}
+		if int(n) > cap(batchI64Buf) {
+			return nil, errors.New("tf_root_i64: need more space")
+		}
+	}
+	return batchI64Buf[:n], nil
+}
+
 // ===========================================================================
 // 3. 示例用类型（字段 JSON tag 与宿主侧对齐）
 // ===========================================================================
@@ -398,27 +496,64 @@ func demoGetConfig() (Config, error) {
 	return cfg, nil
 }
 
+// demoBatchJSON / demoBatchI64 演示两种批量取数写法（需要 root）。
+func demoBatchJSON(root uint64) ([]Point, error) {
+	raw, err := rootJSON(root, "Order.Items") // 一次调用拿到整段 JSON
+	if err != nil {
+		return nil, err
+	}
+	var pts []Point
+	if err := json.Unmarshal(raw, &pts); err != nil {
+		return nil, err
+	}
+	return pts, nil
+}
+
+func demoBatchI64(root uint64) ([]int64, error) {
+	return rootI64(root, "Order.IDs") // 一次调用，直接是 []int64
+}
+
 // ===========================================================================
-// 5. 页面入口（唯一的 output / main / Main）
+// 5. 页面入口（唯一的 output / outDesc / main / Main*）
 // ===========================================================================
 
-// output 必须是包级变量，避免 render 返回后局部切片被 GC 回收，
-// 导致 host 在 fn.Call 返回后读到脏数据。
-var output []byte
+// output / outDesc 必须是包级变量：
+//   - output 若放在 render 的局部变量里，返回后被 GC 回收，host 在 fn.Call
+//     返回后才读内存，会拿到脏数据；
+//   - outDesc 是交给 host 的 (ptr,len) 描述符，同样不能是局部变量。
+var (
+	output  []byte
+	outDesc [2]uint32
+)
+
+// exportBody 把 s 放进包级缓冲，并返回指向 (ptr,len) 描述符的指针。
+//
+// 为什么不是直接返回 (uint32, uint32)：//go:wasmexport 只允许**一个**返回值
+// （Go 1.24+ / TinyGo 0.45+）。宿主侧 witgo 在「单个指针结果」时会按
+// Canonical ABI 读取该地址上的 (ptr,len) 对，所以返回描述符地址即可。
+func exportBody(s string) uint32 {
+	output = []byte(s)
+	outDesc[0] = ptrOf(output)
+	outDesc[1] = uint32(len(output))
+	return uint32(uintptr(unsafe.Pointer(&outDesc[0])))
+}
 
 //go:wasmexport Main
-func Main() (uint32, uint32) {
-	output = []byte(render())
-	return ptrOf(output), uint32(len(output))
+func Main() uint32 {
+	return exportBody(render())
 }
 
 //go:wasmexport MainHTML
-func MainHTML() (uint32, uint32) {
-	output = []byte(renderHTML())
-	return ptrOf(output), uint32(len(output))
+func MainHTML() uint32 {
+	return exportBody(renderHTML())
 }
 
-// main 是 TinyGo wasip2 target 要求的空函数（不被 host 直接调用）。
+//go:wasmexport MainBatch
+func MainBatch() uint32 {
+	return exportBody(renderBatch())
+}
+
+// main 是 wasi target 要求的空函数（不被 host 直接调用）。
 func main() {}
 
 // ===========================================================================
@@ -505,6 +640,46 @@ func renderPage() string {
 	return name + "/" + strconv.Itoa(age)
 }
 
+// renderBatch 演示**批量取数**：一次调用拿整段，替代逐项 tf_root_get。
+//
+// 适合列表/表格页面：256 项从「768 次宿主调用」降到「1 次」（缓冲命中后）。
+//   - rootJSON：任意结构 → JSON，guest 里 json.Unmarshal
+//   - rootI64 ：整数切片 → []int64，零解析
+//
+// 实测（256 项）：逐项 ~5.8 µs/项 → 批量 ~1.6 µs/项（JSON）/ 0.7 µs/项（i64）。
+func renderBatch() string {
+	if tfProtocolVersion() != 1 {
+		return "<h1>unsupported protocol</h1>"
+	}
+	root := tfRootHandle()
+	if root == 0 {
+		return "<h1>no root</h1>"
+	}
+
+	// Title 只有一个标量，用逐项接口最省事（1 次取句柄 + 2 次 stringify）。
+	title, _ := rootGet(root, "Title")
+
+	// 列表：一次调用，零解析。
+	items, err := rootI64(root, "Items")
+	if err != nil {
+		return "<h1>error: " + err.Error() + "</h1>"
+	}
+
+	out := make([]byte, 0, 256)
+	out = append(out, "<h1>"...)
+	out = append(out, title...)
+	out = append(out, "</h1><ul>"...)
+	for _, v := range items {
+		out = append(out, "<li>"...)
+		out = strconv.AppendInt(out, v, 10)
+		out = append(out, "</li>"...)
+	}
+	out = append(out, "</ul>"...)
+
+	// 需要结构体列表时走 JSON 版：raw, _ := rootJSON(root, "Order.Items")
+	return string(out)
+}
+
 // renderStruct 演示 struct 方法调用 + 嵌套字段修改。
 func renderStruct() string {
 	root := tfRootHandle()
@@ -527,7 +702,8 @@ func renderStruct() string {
 对象。TinyGo 编译时整块注释被忽略。
 
 编译 guest：
-    tinygo build -o render.wasm -target=wasip2 general.go
+    set WASMOPT=<binaryen>/wasm-opt
+    tinygo build -no-debug -o render.wasm -target=wasip1 -buildmode=c-shared general.go
 
 下面的示例代码可以直接存为 host.go 运行（需 `go mod tidy` 拉取
 github.com/456vv/x/vweb_dynamic）。
@@ -759,9 +935,8 @@ root 对象必须是 *Page（指针）：
   - 若要验证 renderPage / renderStruct 的效果，把 guest 的 Main 改为：
 
         //go:wasmexport Main
-        func Main() (uint32, uint32) {
-            output = []byte(renderStruct())   // 或 renderPage()
-            return ptrOf(output), uint32(len(output))
+        func Main() uint32 {
+            return exportBody(renderStruct())   // 或 renderPage()
         }
 
     重新编译后执行同一宿主程序，最后打印的 root 字段就会是 guest 改过的值：
@@ -829,4 +1004,17 @@ root 对象必须是 *Page（指针）：
 4. 编译缓存
    - w.SetPath(root, page) 的 root 非空时，Wazero.parse 会在
      <root>/.cache 下建磁盘编译缓存；切换 root 会切换缓存目录。
+
+5. 批量取数（性能）
+   - 逐项 tf_root_get 的成本是「每项 3 次宿主调用 + 3 次全局锁」，256 项 = 768 次；
+     并行时所有 goroutine 抢同一把 envHandleTable.mu，加速比会掉到 0.4~0.7×。
+   - 列表/表格一律用批量接口：
+         tf_root_json  任意结构 → JSON（1 次调用，guest 里 json.Unmarshal）
+         tf_root_i64   整数切片 → []int64（1 次调用，零解析）
+     实测 256 项：5.8 µs/项 → 1.6 µs/项（json）/ 0.7 µs/项（i64）。
+   - 两个接口的接收缓冲请做成包级变量（本文件 batchJSONBuf / batchI64Buf），
+     第一次探测后即可稳定一次调用。
+   - 两种形态都有这两个接口：core module 走 env 裸导入（tf_root_json /
+     tf_root_i64），component 走 WIT（tf-root-json / tf-root-i64，见
+     wit/vweb-dynamic.wit 与 testdata/wwwroot/wazy/template-batch.wat）。
 */

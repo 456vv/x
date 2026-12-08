@@ -114,6 +114,26 @@ if err := w.Execute("Main", &out, dot); err != nil { // guest 用 tf_root_handle
 }
 ```
 
+## 性能
+
+五个引擎跑**同一份页面**（「标题 + 列表」渲染，输出逐字节相同）的实测对比见
+**[docs/benchmark.md](docs/benchmark.md)**：载入（热重载）、串行解释执行、并行执行三张表，
+外加「固定开销 / 每项开销」的拆分，可一条命令复现。
+
+- **模板最快，`Yaegi2` 紧随其后**：小页面 `Template` 领先；页面越大 `Yaegi2` 越占优
+  （Go 页面里的循环是原生代码，text/template 每个动作都要走反射）。
+- **`Yaegi`（v1）比 `Yaegi2` 慢数倍**：同一份页面 v2 快 4 倍以上，且 v2 才有安全模式与资源上限。
+- **WASM 的成本是「每次 `Execute` 新建模块实例」**：固定开销 `Wazero` 明显高于 `Wazy`，
+  大页面能摊薄，大量极小页面不划算；逐项走 `tf_*` 时并行几乎不涨（句柄表是引擎级共享锁），
+  改用批量接口 `tf_root_json` / `tf_root_i64` 或扁平参数才跑得满多核。
+- **热重载成本差两个数量级**：`Template` 毫秒级、`Yaegi` 十几毫秒、
+  `Wazero`/`Wazy` 一百多毫秒、`Yaegi2` 约 0.4 秒。
+
+WASM 那一列为什么是这样、以及怎么把它压下去（批量取数 / 扁平参数 / 关掉每次调用的
+ctx 监听 / 实例复用池），见 **[docs/wasm-performance.md](docs/wasm-performance.md)**：
+256 项页面 3.4 ms → 0.88 ms，固定开销 1.46 ms → 115 µs（`ReuseInstances`），
+每次执行的内存从 512 KiB 降到 13 KiB。
+
 ## 文档
 
 | 文档 | 内容 |
@@ -122,6 +142,8 @@ if err := w.Execute("Main", &out, dot); err != nil { // guest 用 tf_root_handle
 | [docs/engines.md](docs/engines.md) | 六个引擎详解：页面写法、文件头、入口解析、参数与返回值、并发、限制 |
 | [docs/wasm.md](docs/wasm.md) | WASM 专项：`tf_*` 桥、core module 与 component、guest 构建、WIT 契约、沙箱 |
 | [docs/api.md](docs/api.md) | 导出 API 一览（类型 / 方法 / 字段 / 函数 / 错误） |
+| [docs/benchmark.md](docs/benchmark.md) | 五个引擎的性能基准：载入 / 串行解释 / 并行执行对比表（可复现） |
+| [docs/wasm-performance.md](docs/wasm-performance.md) | WASM 性能拆解与优化清单：固定开销 / 逐项桥 / 3 个可落地改法 |
 | [docs/notes.md](docs/notes.md) | 注意事项与常见坑（入口名规则、`TemplateFunc` 注入时机、ctx 取消差异、安全边界） |
 
 ## 核心概念速查
@@ -137,6 +159,8 @@ if err := w.Execute("Main", &out, dot); err != nil { // guest 用 tf_root_handle
 
 - 六个引擎都有回归测试（含真实 TinyGo 产物、真实 component、并发与取消用例）。
 - WASM 的两条路径（core module / component）与两个后端（wazero / wazy）都有对比测试。
+- 五个引擎有统一的性能基准 + 「输出逐字节一致」校验（`bench_test.go`），
+  结果见 [docs/benchmark.md](docs/benchmark.md)，页面与原始数据在 [testdata/bench/](testdata/bench)。
 - API 以 `pkg.go.dev` 为准，本文档只描述**导出 API 与可见行为**。
 
 ## 许可

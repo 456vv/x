@@ -1,0 +1,21 @@
+goos: windows
+goarch: amd64
+pkg: github.com/456vv/x/vweb_dynamic
+cpu: Intel(R) Core(TM) i7-4700MQ CPU @ 2.40GHz
+BenchmarkParse/template-8         	      10	   1139300 ns/op	   18752 B/op	      96 allocs/op
+BenchmarkParse/template-8         	      10	   1186550 ns/op	   18752 B/op	      96 allocs/op
+BenchmarkParse/template-8         	      10	   1142900 ns/op	   18752 B/op	      96 allocs/op
+BenchmarkParse/yaegi-8            	      10	  16164330 ns/op	 2454878 B/op	   17445 allocs/op
+BenchmarkParse/yaegi-8            	      10	  17073600 ns/op	 2454771 B/op	   17445 allocs/op
+BenchmarkParse/yaegi-8            	      10	  16855150 ns/op	 2454614 B/op	   17444 allocs/op
+BenchmarkParse/yaegi2-8           	      10	 394196900 ns/op	 1060510 B/op	    9860 allocs/op
+BenchmarkParse/yaegi2-8           	      10	 398187360 ns/op	 1030880 B/op	    9858 allocs/op
+BenchmarkParse/yaegi2-8           	      10	 394371190 ns/op	 1030521 B/op	    9858 allocs/op
+BenchmarkParse/wazero-8           	      10	 164989950 ns/op	18126627 B/op	   77741 allocs/op
+BenchmarkParse/wazero-8           	      10	 167066330 ns/op	18126422 B/op	   77738 allocs/op
+BenchmarkParse/wazero-8           	      10	 155275540 ns/op	18125620 B/op	   77739 allocs/op
+BenchmarkParse/wazy-8             	      10	 211055970 ns/op	 8763858 B/op	   82176 allocs/op
+BenchmarkParse/wazy-8             	      10	 201435370 ns/op	 8764758 B/op	   82173 allocs/op
+BenchmarkParse/wazy-8             	      10	 177979430 ns/op	 8765601 B/op	   82186 allocs/op
+PASS
+ok  	github.com/456vv/x/vweb_dynamic	32.166s

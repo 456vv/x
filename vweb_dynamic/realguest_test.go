@@ -197,3 +197,48 @@ func Test_realGuest_TinyGoFlatArgs(t *testing.T) {
 		}
 	})
 }
+
+// Test_realGuest_TinyGoBatch 覆盖**批量取数**入口（MainBatch）：
+// guest 里用 tf_root_i64 一次拿到 Items，再拼成 <ul>。
+// 这份 wasm 由 testdata/wwwroot/wazy/general.go 编译（render.wasm），
+// 所以它同时验证了「参考示例里的批量写法」在两个后端上都能跑。
+func Test_realGuest_TinyGoBatch(t *testing.T) {
+	tinyGoGuestAvailable(t)
+
+	root := &tinyGoPage{Title: "T", Items: []int{1, 2, 3}}
+	const want = "<h1>T</h1><ul><li>1</li><li>2</li><li>3</li></ul>"
+
+	t.Run("wazero", func(t *testing.T) {
+		w := &Wazero{RootAsFirstArg: true}
+		w.SetPath("testdata/wwwroot/", tinyGoGuestWasm)
+		if err := w.ParseFile(tinyGoGuestWasm); err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		defer w.Close()
+
+		var out bytes.Buffer
+		if err := w.Execute("MainBatch", &out, root); err != nil {
+			t.Fatalf("execute: %v", err)
+		}
+		if out.String() != want {
+			t.Fatalf("body = %q, want %q", out.String(), want)
+		}
+	})
+
+	t.Run("wazy", func(t *testing.T) {
+		w := &Wazy{RootAsFirstArg: true}
+		w.SetPath("testdata/wwwroot/", tinyGoGuestWasm)
+		if err := w.ParseFile(tinyGoGuestWasm); err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		defer w.Close()
+
+		var out bytes.Buffer
+		if err := w.Execute("MainBatch", &out, root); err != nil {
+			t.Fatalf("execute: %v", err)
+		}
+		if out.String() != want {
+			t.Fatalf("body = %q, want %q", out.String(), want)
+		}
+	})
+}

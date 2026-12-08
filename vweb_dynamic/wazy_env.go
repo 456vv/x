@@ -112,4 +112,16 @@ func registerWazyEnvTemplateAPI(builder wazy.HostModuleBuilder, table *envHandle
 	builder.NewFunctionBuilder().
 		WithGoModuleFunction(bind(envTFRootSetPath), []api.ValueType{i64, i32, i32, i32, i32}, []api.ValueType{i32}).
 		Export("tf_root_set_path")
+
+	// ---- 批量取数（一次调用拿整段，替代逐项 tf_root_get）----
+
+	// tf_root_json(root_handle, path_ptr, path_len, out_ptr, out_cap) -> nbytes
+	builder.NewFunctionBuilder().
+		WithGoModuleFunction(bind(envTFRootJSON), []api.ValueType{i64, i32, i32, i32, i32}, []api.ValueType{i32}).
+		Export("tf_root_json")
+
+	// tf_root_i64(root_handle, path_ptr, path_len, out_ptr, out_cap) -> count
+	builder.NewFunctionBuilder().
+		WithGoModuleFunction(bind(envTFRootI64), []api.ValueType{i64, i32, i32, i32, i32}, []api.ValueType{i32}).
+		Export("tf_root_i64")
 }

@@ -937,6 +937,190 @@ func envTFRootSetPath(mod any, mem guestMemory, table *envHandleTable, stack []u
 	stack[0] = 0
 }
 
+// envTFRootJSON tf_root_json(root_handle, path_ptr, path_len, out_ptr, out_cap) -> nbytes
+//
+// **批量取数**：一次调用完成「按路径取值 + 序列化成 JSON + 写回 guest」。
+// 取代「tf_root_get_path 拿句柄 → tf_stringify_json 探测 → tf_stringify_json 写入」
+// 的三次调用；guest 侧直接 json.Unmarshal 即可，不必再逐项 tf_root_get。
+//
+// 写回语义与 tf_stringify_json 一致（便于 guest 复用同一套缓冲逻辑）：
+//
+//	out_cap == 0        → 只返回需要的字节数（探测）
+//	need  <= out_cap    → 写入并返回 need
+//	need  >  out_cap    → 不写，返回 need（guest 扩容后重试一次）
+//	0xFFFFFFFF          → 出错，用 tf_last_error 取原因
+//
+// path 为空表示整个 root（对点对象就是一份 JSON 对象）。
+func envTFRootJSON(mod any, mem guestMemory, table *envHandleTable, stack []uint64) {
+	rootHandle := stack[0]
+	path, err := readGuestString(mem, uint32(stack[1]), uint32(stack[2]))
+	if err != nil {
+		table.setErr(mod, err)
+		stack[0] = errWriteFailed
+		return
+	}
+	obj, ok := table.get(rootHandle)
+	if !ok {
+		table.setErr(mod, fmt.Errorf("invalid root handle"))
+		stack[0] = errWriteFailed
+		return
+	}
+
+	val := obj
+	if path != "" {
+		if val, err = getByPath(obj, path); err != nil {
+			table.setErr(mod, err)
+			stack[0] = errWriteFailed
+			return
+		}
+	}
+	raw, ok := valueToJSON(val)
+	if !ok {
+		table.setErr(mod, fmt.Errorf("json marshal %q: unsupported value", path))
+		stack[0] = errWriteFailed
+		return
+	}
+	n, err := writeBackToGuest(mem, uint32(stack[3]), uint32(stack[4]), raw)
+	if err != nil {
+		table.setErr(mod, err)
+		stack[0] = errWriteFailed
+		return
+	}
+	table.setErr(mod, nil)
+	stack[0] = n
+}
+
+// envTFRootI64 tf_root_i64(root_handle, path_ptr, path_len, out_ptr, out_cap) -> count
+//
+// **批量取数的零解析版本**：把 path 指向的整数切片（[]int / []int32 / [N]uint64 …）
+// 直接按 8 字节小端展开成连续 int64 数组写进 guest，返回**元素个数**。
+// guest 侧 `unsafe.Slice((*int64)(ptr), n)` 就能用，不需要 JSON 解析。
+//
+//	out_cap == 0 或 out_cap < count*8 → 只返回元素个数（探测/容量不足）
+//	count*8 <= out_cap                → 写入全部元素并返回 count
+//	-1                                → 出错（类型不是整数切片等），见 tf_last_error
+func envTFRootI64(mod any, mem guestMemory, table *envHandleTable, stack []uint64) {
+	rootHandle := stack[0]
+	path, err := readGuestString(mem, uint32(stack[1]), uint32(stack[2]))
+	if err != nil {
+		table.setErr(mod, err)
+		stack[0] = uint64(uint32(errWriteFailed))
+		return
+	}
+	obj, ok := table.get(rootHandle)
+	if !ok {
+		table.setErr(mod, fmt.Errorf("invalid root handle"))
+		stack[0] = uint64(uint32(errWriteFailed))
+		return
+	}
+
+	val := obj
+	if path != "" {
+		if val, err = getByPath(obj, path); err != nil {
+			table.setErr(mod, err)
+			stack[0] = uint64(uint32(errWriteFailed))
+			return
+		}
+	}
+
+	v := reflect.ValueOf(val)
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			table.setErr(mod, fmt.Errorf("%q is nil", path))
+			stack[0] = uint64(uint32(errWriteFailed))
+			return
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Slice && v.Kind() != reflect.Array {
+		table.setErr(mod, fmt.Errorf("%q is %T, not a slice", path, val))
+		stack[0] = uint64(uint32(errWriteFailed))
+		return
+	}
+	if k := v.Type().Elem().Kind(); !isIntegerKind(k) {
+		table.setErr(mod, fmt.Errorf("%q is %s of %s; tf_root_i64 needs integers (use tf_root_json for %s)",
+			path, v.Kind(), v.Type().Elem(), v.Type().Elem().Kind()))
+		stack[0] = uint64(uint32(errWriteFailed))
+		return
+	}
+
+	n := v.Len()
+	outPtr, outCap := uint32(stack[3]), uint32(stack[4])
+	need := uint64(n) * 8
+	if outCap == 0 || uint64(outCap) < need {
+		table.setErr(mod, nil)
+		stack[0] = uint64(n)
+		return
+	}
+
+	buf := make([]byte, need)
+	for i := 0; i < n; i++ {
+		var iv int64
+		if isUnsignedKind(v.Index(i).Kind()) {
+			iv = int64(v.Index(i).Uint())
+		} else {
+			iv = v.Index(i).Int()
+		}
+		binary.LittleEndian.PutUint64(buf[i*8:], uint64(iv))
+	}
+	if err := writeGuestBytes(mem, outPtr, buf); err != nil {
+		table.setErr(mod, err)
+		stack[0] = uint64(uint32(errWriteFailed))
+		return
+	}
+	table.setErr(mod, nil)
+	stack[0] = uint64(n)
+}
+
+// integerSliceToInt64 把任意整数切片/数组（指针、接口自动解引用）展开成 []int64。
+//
+// 供 core 形态的 tf_root_i64（envTFRootI64）与 component 形态的 tf-root-i64 共用，
+// 保证两种形态对「什么算整数切片」「错误怎么说」完全一致。
+func integerSliceToInt64(val any) ([]int64, error) {
+	v := reflect.ValueOf(val)
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return nil, fmt.Errorf("nil value")
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Slice && v.Kind() != reflect.Array {
+		return nil, fmt.Errorf("%T is not a slice", val)
+	}
+	if k := v.Type().Elem().Kind(); !isIntegerKind(k) {
+		return nil, fmt.Errorf("%s of %s is not an integer slice (use tf_root_json for %s)",
+			v.Kind(), v.Type().Elem(), v.Type().Elem().Kind())
+	}
+	out := make([]int64, v.Len())
+	for i := range out {
+		if isUnsignedKind(v.Index(i).Kind()) {
+			out[i] = int64(v.Index(i).Uint())
+		} else {
+			out[i] = v.Index(i).Int()
+		}
+	}
+	return out, nil
+}
+
+// isIntegerKind 判断是否整数 kind（tf_root_i64 支持的元素类型）。
+func isIntegerKind(k reflect.Kind) bool {
+	switch k {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return true
+	}
+	return false
+}
+
+// isUnsignedKind 判断是否无符号整数 kind。
+func isUnsignedKind(k reflect.Kind) bool {
+	switch k {
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return true
+	}
+	return false
+}
+
 // ---------------------------------------------------------------------------
 // 反射辅助
 // ---------------------------------------------------------------------------

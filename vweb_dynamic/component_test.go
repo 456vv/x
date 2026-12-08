@@ -3,6 +3,7 @@ package vweb_dynamic
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -55,6 +56,53 @@ func Test_component_Execute(t *testing.T) {
 	// fixture 的 render 返回 tf-stringify(tf-root-get-path(root, "Title"))
 	if want := "<Hello>"; out.String() != want {
 		t.Fatalf("body = %q, want %q", out.String(), want)
+	}
+}
+
+// Test_component_Batch 覆盖组件形态的**批量取数**（env 的 tf-root-json / tf-root-i64）：
+//
+//	render      → tf-root-json 一次拿整段 JSON
+//	render-i64  → tf-root-i64 一次拿 list<s64>（fixture 把原始字节当字符串返回）
+//
+// fixture: testdata/wwwroot/wazy/template-batch.wat → template-batch.wasm
+func Test_component_Batch(t *testing.T) {
+	const fixture = "testdata/wwwroot/wazy/template-batch.wasm"
+	if _, err := os.Stat(fixture); err != nil {
+		t.Skipf("%s 不存在（需要 wasm-tools 生成），跳过组件批量取数测试", fixture)
+	}
+
+	var w Wazy
+	w.RootAsFirstArg = true
+	w.SetPath("testdata/wwwroot/", fixture)
+	if err := w.ParseFile(fixture); err != nil {
+		t.Fatalf("parse component: %v", err)
+	}
+	defer w.Close()
+
+	root := &tinyGoPage{Title: "T", Items: []int{1, 2, 3}}
+
+	// render：tf-root-json(root, "Items") → "[1,2,3]"
+	var out bytes.Buffer
+	if err := w.Execute("render", &out, root); err != nil {
+		t.Fatalf("execute render: %v", err)
+	}
+	if got, want := out.String(), "[1,2,3]"; got != want {
+		t.Fatalf("render = %q, want %q", got, want)
+	}
+
+	// render-i64：tf-root-i64(root, "Items") → list<s64>，fixture 原样返回字节
+	out.Reset()
+	if err := w.Execute("render-i64", &out, root); err != nil {
+		t.Fatalf("execute render-i64: %v", err)
+	}
+	raw := out.Bytes()
+	if len(raw) != 3*8 {
+		t.Fatalf("render-i64 长度 = %d, want 24（3 个 int64）", len(raw))
+	}
+	for i, want := range []int64{1, 2, 3} {
+		if got := int64(binary.LittleEndian.Uint64(raw[i*8:])); got != want {
+			t.Fatalf("render-i64[%d] = %d, want %d", i, got, want)
+		}
 	}
 }
 

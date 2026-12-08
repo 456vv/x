@@ -1,0 +1,66 @@
+goos: windows
+goarch: amd64
+pkg: github.com/456vv/x/vweb_dynamic
+cpu: Intel(R) Core(TM) i7-4700MQ CPU @ 2.40GHz
+BenchmarkWasmStrategy/wazero/noop/serial-8         	     680	    500912 ns/op	  511148 B/op	     114 allocs/op
+BenchmarkWasmStrategy/wazero/noop/serial-8         	     718	    509984 ns/op	  511138 B/op	     114 allocs/op
+BenchmarkWasmStrategy/wazero/noop/serial-8         	     650	    538325 ns/op	  511142 B/op	     114 allocs/op
+BenchmarkWasmStrategy/wazero/noop/parallel-8       	     871	    348413 ns/op	  511150 B/op	     114 allocs/op
+BenchmarkWasmStrategy/wazero/noop/parallel-8       	     933	    377768 ns/op	  511151 B/op	     114 allocs/op
+BenchmarkWasmStrategy/wazero/noop/parallel-8       	     934	    390723 ns/op	  511152 B/op	     114 allocs/op
+BenchmarkWasmStrategy/wazero/tf_item/serial-8      	     168	   2125955 ns/op	  525982 B/op	    1899 allocs/op
+BenchmarkWasmStrategy/wazero/tf_item/serial-8      	     163	   2197732 ns/op	  526004 B/op	    1899 allocs/op
+BenchmarkWasmStrategy/wazero/tf_item/serial-8      	     175	   1991931 ns/op	  525997 B/op	    1899 allocs/op
+BenchmarkWasmStrategy/wazero/tf_item/parallel-8    	     100	   3128449 ns/op	  526237 B/op	    1900 allocs/op
+BenchmarkWasmStrategy/wazero/tf_item/parallel-8    	     100	   3005311 ns/op	  526238 B/op	    1900 allocs/op
+BenchmarkWasmStrategy/wazero/tf_item/parallel-8    	     100	   3035433 ns/op	  526230 B/op	    1900 allocs/op
+BenchmarkWasmStrategy/wazero/tf_json/serial-8      	     356	   1071954 ns/op	  516334 B/op	     144 allocs/op
+BenchmarkWasmStrategy/wazero/tf_json/serial-8      	     350	   1073805 ns/op	  516330 B/op	     144 allocs/op
+BenchmarkWasmStrategy/wazero/tf_json/serial-8      	     352	   1085865 ns/op	  516381 B/op	     144 allocs/op
+BenchmarkWasmStrategy/wazero/tf_json/parallel-8    	     626	    496258 ns/op	  516281 B/op	     144 allocs/op
+BenchmarkWasmStrategy/wazero/tf_json/parallel-8    	     637	    490104 ns/op	  516379 B/op	     144 allocs/op
+BenchmarkWasmStrategy/wazero/tf_json/parallel-8    	     644	    526765 ns/op	  516350 B/op	     144 allocs/op
+BenchmarkWasmStrategy/wazero/tf_i64/serial-8       	     373	    919955 ns/op	  515911 B/op	     140 allocs/op
+BenchmarkWasmStrategy/wazero/tf_i64/serial-8       	     394	    941104 ns/op	  515913 B/op	     140 allocs/op
+BenchmarkWasmStrategy/wazero/tf_i64/serial-8       	     380	    932139 ns/op	  515915 B/op	     140 allocs/op
+BenchmarkWasmStrategy/wazero/tf_i64/parallel-8     	     712	    484651 ns/op	  515962 B/op	     140 allocs/op
+BenchmarkWasmStrategy/wazero/tf_i64/parallel-8     	     657	    499282 ns/op	  515957 B/op	     140 allocs/op
+BenchmarkWasmStrategy/wazero/tf_i64/parallel-8     	     711	    473259 ns/op	  515967 B/op	     140 allocs/op
+BenchmarkWasmStrategy/wazero/flat/serial-8         	     372	   1060440 ns/op	  513583 B/op	     130 allocs/op
+BenchmarkWasmStrategy/wazero/flat/serial-8         	     350	    972856 ns/op	  513582 B/op	     130 allocs/op
+BenchmarkWasmStrategy/wazero/flat/serial-8         	     327	   1016075 ns/op	  513581 B/op	     130 allocs/op
+BenchmarkWasmStrategy/wazero/flat/parallel-8       	     618	    516228 ns/op	  513593 B/op	     130 allocs/op
+BenchmarkWasmStrategy/wazero/flat/parallel-8       	     754	    522074 ns/op	  513590 B/op	     130 allocs/op
+BenchmarkWasmStrategy/wazero/flat/parallel-8       	     697	    431932 ns/op	  513586 B/op	     130 allocs/op
+BenchmarkWasmStrategy/wazy/noop/serial-8           	    2384	    165359 ns/op	   10168 B/op	      78 allocs/op
+BenchmarkWasmStrategy/wazy/noop/serial-8           	    2479	    166817 ns/op	   10585 B/op	      78 allocs/op
+BenchmarkWasmStrategy/wazy/noop/serial-8           	    2103	    172974 ns/op	   10081 B/op	      78 allocs/op
+BenchmarkWasmStrategy/wazy/noop/parallel-8         	    7120	     56287 ns/op	   10500 B/op	      78 allocs/op
+BenchmarkWasmStrategy/wazy/noop/parallel-8         	   10000	     39078 ns/op	   10395 B/op	      78 allocs/op
+BenchmarkWasmStrategy/wazy/noop/parallel-8         	   10000	     34145 ns/op	   10210 B/op	      78 allocs/op
+BenchmarkWasmStrategy/wazy/tf_item/serial-8        	     378	   1114774 ns/op	   26182 B/op	    1863 allocs/op
+BenchmarkWasmStrategy/wazy/tf_item/serial-8        	     205	   1757586 ns/op	   24801 B/op	    1863 allocs/op
+BenchmarkWasmStrategy/wazy/tf_item/serial-8        	     204	   1712937 ns/op	   26137 B/op	    1863 allocs/op
+BenchmarkWasmStrategy/wazy/tf_item/parallel-8      	     138	   2743098 ns/op	   26818 B/op	    1864 allocs/op
+BenchmarkWasmStrategy/wazy/tf_item/parallel-8      	     132	   2794582 ns/op	   24996 B/op	    1864 allocs/op
+BenchmarkWasmStrategy/wazy/tf_item/parallel-8      	     124	   2733149 ns/op	   27287 B/op	    1864 allocs/op
+BenchmarkWasmStrategy/wazy/tf_json/serial-8        	     604	    587135 ns/op	   15190 B/op	     107 allocs/op
+BenchmarkWasmStrategy/wazy/tf_json/serial-8        	     627	    613355 ns/op	   16070 B/op	     107 allocs/op
+BenchmarkWasmStrategy/wazy/tf_json/serial-8        	     614	    601722 ns/op	   15250 B/op	     107 allocs/op
+BenchmarkWasmStrategy/wazy/tf_json/parallel-8      	    2371	    133507 ns/op	   15657 B/op	     107 allocs/op
+BenchmarkWasmStrategy/wazy/tf_json/parallel-8      	    3686	     92717 ns/op	   15406 B/op	     107 allocs/op
+BenchmarkWasmStrategy/wazy/tf_json/parallel-8      	    4255	     80553 ns/op	   15407 B/op	     107 allocs/op
+BenchmarkWasmStrategy/wazy/tf_i64/serial-8         	    1519	    350435 ns/op	   15231 B/op	     104 allocs/op
+BenchmarkWasmStrategy/wazy/tf_i64/serial-8         	     721	    531816 ns/op	   15461 B/op	     104 allocs/op
+BenchmarkWasmStrategy/wazy/tf_i64/serial-8         	     700	    528636 ns/op	   15095 B/op	     104 allocs/op
+BenchmarkWasmStrategy/wazy/tf_i64/parallel-8       	    2104	    149419 ns/op	   15033 B/op	     104 allocs/op
+BenchmarkWasmStrategy/wazy/tf_i64/parallel-8       	    2673	    113316 ns/op	   15460 B/op	     104 allocs/op
+BenchmarkWasmStrategy/wazy/tf_i64/parallel-8       	    2760	    122306 ns/op	   15348 B/op	     104 allocs/op
+BenchmarkWasmStrategy/wazy/flat/serial-8           	    1152	    386810 ns/op	   12777 B/op	      96 allocs/op
+BenchmarkWasmStrategy/wazy/flat/serial-8           	     698	    550427 ns/op	   12943 B/op	      96 allocs/op
+BenchmarkWasmStrategy/wazy/flat/serial-8           	     688	    570721 ns/op	   12916 B/op	      96 allocs/op
+BenchmarkWasmStrategy/wazy/flat/parallel-8         	    2103	    146215 ns/op	   13169 B/op	      96 allocs/op
+BenchmarkWasmStrategy/wazy/flat/parallel-8         	    2890	    162873 ns/op	   13269 B/op	      96 allocs/op
+BenchmarkWasmStrategy/wazy/flat/parallel-8         	    3678	     92714 ns/op	   12822 B/op	      96 allocs/op
+PASS
+ok  	github.com/456vv/x/vweb_dynamic	30.886s

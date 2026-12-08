@@ -38,6 +38,14 @@ interface env {
   /// 按 "." 路径写 root 字段，值是 JSON。root 必须是指针，否则返回错误。
   tf-root-set-path: func(root: u64, path: string, val: string) -> result<_, string>;
 
+  /// 批量取数：按 "." 路径取整段值并序列化成 JSON（path 为空表示整个 root）。
+  /// 等价于 core 形态的 tf_root_json：一次调用拿整段，替代逐项 tf-root-get-path。
+  tf-root-json: func(root: u64, path: string) -> string;
+
+  /// 批量取数：按 "." 路径取整数切片，展开成 list<s64>（零解析）。
+  /// 等价于 core 形态的 tf_root_i64；元素不是整数时返回空列表。
+  tf-root-i64: func(root: u64, path: string) -> list<s64>;
+
   /// 释放句柄（可选；宿主在调用返回后也会统一回收）。
   tf-drop: func(handle: u64);
 }
@@ -66,4 +74,13 @@ world template-stdout {
   import wasi:cli/stdout@0.2.12;
   import wasi:io/streams@0.2.12;
   export render: func(root: u64) -> string;
+}
+
+/// 批量取数的世界：两个导出分别验证 env 的批量接口（fixture: template-batch.wat）。
+///   render     → tf-root-json 拿整段 JSON
+///   render-i64 → tf-root-i64 拿 list<s64>（fixture 里把原始字节当字符串返回）
+world template-batch {
+  import env;
+  export render: func(root: u64) -> string;
+  export render-i64: func(root: u64) -> string;
 }

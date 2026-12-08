@@ -1,6 +1,6 @@
 package vweb_dynamic
 
-// 本文件是 **组件（component）形态** 的 env 桥：把 vweb:dynamic/env 的 8 个 WIT
+// 本文件是 **组件（component）形态** 的 env 桥：把 vweb:dynamic/env 的 10 个 WIT
 // 函数注册成 component 导入。
 //
 // 与 core 形态（envbridge.go + wazy_env.go）的关系：
@@ -51,6 +51,8 @@ var (
 	compDescU64       = component.PrimitiveDesc{Prim: "u64"}
 	compDescString    = component.PrimitiveDesc{Prim: "string"}
 	compDescResultStr = component.ResultDesc{Err: &component.TypeRef{Primitive: "string"}}
+	// compDescListS64 是 list<s64>：tf-root-i64 的返回值。
+	compDescListS64 = component.ListDesc{Element: component.Prim("s64")}
 )
 
 // componentU64 把组件值安全的转成 u64 句柄。
@@ -199,6 +201,68 @@ func componentEnvOptions(c *componentCallCtx) []component.Option {
 				c.table.drop(componentU64(args[0]))
 				return nil, nil
 			}, []component.TypeDesc{compDescU64}, nil),
+
+		// ---- 批量取数（与 core 形态的 tf_root_json / tf_root_i64 一一对应）----
+
+		// tf-root-json(root: u64, path: string) -> string
+		imp("tf-root-json", componentRootJSON(c),
+			[]component.TypeDesc{compDescU64, compDescString},
+			[]component.TypeDesc{compDescString}),
+
+		// tf-root-i64(root: u64, path: string) -> list<s64>
+		imp("tf-root-i64", componentRootI64(c),
+			[]component.TypeDesc{compDescU64, compDescString},
+			[]component.TypeDesc{compDescListS64}),
+	}
+}
+
+// componentRootJSON 实现 tf-root-json：一次调用完成「按路径取值 + 序列化成 JSON」。
+// 出错时返回空串（组件形态没有 tf-last-error，调用方按空串判失败即可）。
+func componentRootJSON(c *componentCallCtx) component.HostFunc {
+	return func(_ context.Context, args []component.Value) ([]component.Value, error) {
+		obj, ok := c.table.get(componentU64(args[0]))
+		if !ok {
+			return []component.Value{""}, nil
+		}
+		path, _ := args[1].(string)
+		val := obj
+		if path != "" {
+			v, err := getByPath(obj, path)
+			if err != nil {
+				return []component.Value{""}, nil
+			}
+			val = v
+		}
+		raw, ok := valueToJSON(val)
+		if !ok {
+			return []component.Value{""}, nil
+		}
+		return []component.Value{string(raw)}, nil
+	}
+}
+
+// componentRootI64 实现 tf-root-i64：整数切片直接展开成 list<s64>（Canonical ABI
+// 由 wazy 负责），元素不是整数时返回空列表——与 core 形态的 -1 同义：取不到。
+func componentRootI64(c *componentCallCtx) component.HostFunc {
+	return func(_ context.Context, args []component.Value) ([]component.Value, error) {
+		obj, ok := c.table.get(componentU64(args[0]))
+		if !ok {
+			return []component.Value{[]int64{}}, nil
+		}
+		path, _ := args[1].(string)
+		val := obj
+		if path != "" {
+			v, err := getByPath(obj, path)
+			if err != nil {
+				return []component.Value{[]int64{}}, nil
+			}
+			val = v
+		}
+		nums, err := integerSliceToInt64(val)
+		if err != nil {
+			return []component.Value{[]int64{}}, nil
+		}
+		return []component.Value{nums}, nil
 	}
 }
 

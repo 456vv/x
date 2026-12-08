@@ -192,6 +192,9 @@ type Yaegi2OptionError struct {                                       // 单个�
 type Wazero struct {
 	RootAsFirstArg bool // in[0] 只当 root（true）或同时传给入口（false）
 	Interpreter    bool // 强制解释器引擎
+	CloseOnContextDone bool // ctx 结束即中断 guest（默认 false，见下）
+	ReuseInstances     bool // 复用模块实例池（默认 false）
+	MaxIdleInstances   int  // 池里保留的空闲实例数（0 = 默认 8）
 	MemoryLimitPages     uint32 // 每个内存实例的最大页数（0 = 默认 4GiB）
 	MemoryCapacityFromMax bool  // 按声明的 max 预分配（必须同时给 MemoryLimitPages）
 }
@@ -207,6 +210,14 @@ func (T *Wazero) Close() error
 
 - 遇到 component 二进制：`Parse` 返回「wazero 不支持组件模型」的明确错误。
 - `MemoryCapacityFromMax` 与 `MemoryLimitPages` 同时为零值时 `Parse` 会拒绝（防 4GiB 预分配）。
+- `CloseOnContextDone` 默认 **false**：wazero 的 `WithCloseOnContextDone` 会在**每次
+  guest 调用**上额外起一个监听 goroutine（实测空入口 97 µs → 1046 µs）。关闭后 ctx 只在
+  进入 `ExecuteContext` 时检查一次；要能掐死运行中的死循环就打开它，或改用 `Wazy`
+  （引擎本身可中断，每次调用 ~60 µs）。详见 [wasm-performance.md](wasm-performance.md)。
+- `ReuseInstances` 默认 **false**：打开后每次 `Execute` 从池里取「已跑过 `_initialize`、
+  带 witgo host」的实例，固定开销 427 µs → 115 µs、内存 512 KiB → 13 KiB/次。
+  宿主侧状态（`tf_*` 句柄、root、错误槽）每请求清理，**guest 自己的包级变量与堆会跨请求
+  保留**，因此页面必须渲染成「点对象的纯函数」。`Parse`/`Close` 会销毁整池。
 
 ## Wazy
 
@@ -223,6 +234,8 @@ type Wazy struct {
 	MemoryCapacityFromMax bool
 	CoreFeatures          api.CoreFeatures // 0 = V2；可设 V3
 	ReadOnlyCache         bool             // 只读编译缓存目录
+	ReuseInstances        bool             // 复用模块实例池（同 Wazero，组件形态不生效）
+	MaxIdleInstances      int              // 池里保留的空闲实例数（0 = 默认 8）
 
 	// 组件形态的 WASI 通道
 	ComponentStdout io.Writer

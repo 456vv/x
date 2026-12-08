@@ -32,7 +32,7 @@
 - 入口名：`Execute(name, ...)` 的 `name` 优先；为空时按 `pagePath` 推导
   （`add.wasm` → `Add`，`index.wasm` → `Main`）。
 
-### `env.tf_*` 桥（15 个导入）
+### `env.tf_*` 桥（17 个导入）
 
 | 导入 | 签名（core） | 语义 |
 |---|---|---|
@@ -51,12 +51,51 @@
 | `tf_root_get_path` | `(root, pathPtr, pathLen) -> i64` | 按 `a.b.c` 路径取 |
 | `tf_root_set_path` | `(root, pathPtr, pathLen, valPtr, valLen) -> i32` | 按路径写 |
 | `tf_root_call` | `(root, methodPtr, methodLen, argsPtr, argsLen) -> i64` | 调 root 的方法 |
+| `tf_root_json` | `(root, pathPtr, pathLen, outPtr, outCap) -> i32` | **批量**：一次拿整段 JSON，见下 |
+| `tf_root_i64` | `(root, pathPtr, pathLen, outPtr, outCap) -> i32` | **批量**：整数切片 → 连续 `int64` |
 
 `tf_stringify`/`tf_stringify_json` 的写回语义：
 
 - `outCap == 0` 时**只返回需要的长度**（用于探测，不写入）；
 - `need <= outCap` 时写入并返回 `need`；
 - `need > outCap` 时返回 `need`，guest 扩容后重试。
+
+### 批量取数：别再逐项 `tf_root_get`
+
+逐项取值是「每项 3 次宿主调用」（`tf_root_get` + `tf_stringify` 探测 + 写入），
+256 项就是 768 次调用，而且每次都抢 `envHandleTable` 的全局锁——并行时还会互相拖慢。
+两个批量接口把「整段数据」压成一次调用（`docs/wasm-performance.md` 有完整对比）：
+
+```go
+// 通用：任意值 → JSON（路径为空表示整个 root）
+// 一次调用完成「取值 + 序列化 + 写回」，缓冲够用时不用探测
+n := tfRootJSON(root, pathPtr, pathLen, bufPtr, bufCap)
+if n > int(bufCap) { /* 扩容后重试一次 */ }
+
+var items []int
+json.Unmarshal(buf[:n], &items)
+
+// 数值列表：整数切片 → 连续 int64（小端），零解析
+count := tfRootI64(root, pathPtr, pathLen, bufPtr, bufCap) // 返回元素个数
+nums := unsafe.Slice((*int64)(unsafe.Pointer(uintptr(bufPtr))), count)
+```
+
+| 接口 | 返回 | 语义 |
+|---|---|---|
+| `tf_root_json` | 需要的**字节数** | 与 `tf_stringify_json` 相同的写回约定（探测/写入/重试），出错 `0xFFFFFFFF` |
+| `tf_root_i64` | **元素个数** | `count*8 <= outCap` 时写入全部元素；否则只返回个数（`outCap=0` 即探测）；出错 `-1` |
+
+- `tf_root_i64` 只接受整数元素（`int*` / `uint*`，切片或数组）；`[]float64`、`[]string`
+  这类请走 `tf_root_json`，错误信息里会点名。
+- **两种形态都有**：
+  - core module 走 `env` 裸导入（上面两个）；
+  - component 走 WIT（`wit/vweb-dynamic.wit`）里的
+    `tf-root-json: func(root: u64, path: string) -> string` 与
+    `tf-root-i64: func(root: u64, path: string) -> list<s64>`，
+    语义一一对应（组件形态没有 `tf-last-error`，取不到时返回空串 / 空列表）。
+  - 两种形态共用 `envbridge.go` 的取值逻辑（`getByPath` / `valueToJSON` /
+    `integerSliceToInt64`），行为不会漂移。
+- guest 侧建议把接收缓冲做成包级变量（高水位复用），这样第二次起就是**一次调用**。
 
 ### 传模板点对象：`RootAsFirstArg`
 
@@ -97,6 +136,8 @@ interface env {
   tf-root-handle: func() -> u64;
   tf-root-get-path: func(root: u64, path: string) -> u64;
   tf-root-set-path: func(root: u64, path: string, val: string) -> result<_, string>;
+  tf-root-json: func(root: u64, path: string) -> string;      // 批量：整段 JSON
+  tf-root-i64: func(root: u64, path: string) -> list<s64>;    // 批量：整数列表
   tf-drop: func(handle: u64);
 }
 
@@ -105,7 +146,15 @@ world template-noarg  { import env; export render: func() -> string; }
 world template-stdout { import env; import wasi:cli/stdout@0.2.12;
                         import wasi:io/streams@0.2.12;
                         export render: func(root: u64) -> string; }
+world template-batch  { import env; export render: func(root: u64) -> string;
+                        export render-i64: func(root: u64) -> string; }
 ```
+
+`tf-root-json` / `tf-root-i64` 与 core 形态的 `tf_root_json` / `tf_root_i64` 语义一致
+（见上文「批量取数」）：一次调用拿整段，取代逐项 `tf-root-get-path` + `tf-stringify`。
+组件形态没有 `tf-last-error`，取不到时分别返回**空串** / **空列表**。
+fixture：`testdata/wwwroot/wazy/template-batch.wat`（`render` 返回 JSON，
+`render-i64` 返回 `list<s64>` 的原始字节），对应 `Test_component_Batch`。
 
 宿主侧：
 
@@ -221,6 +270,7 @@ wasm-tools component new embedded.wasm -o testdata/wwwroot/wazy/template.wasm
 | `testdata/wwwroot/wazy/render_wasip2.wasm` | core（wasip2） | 验证移植的 WASIp2 host |
 | `testdata/wwwroot/wazy/template.wasm` | component | 最小组件：`render(root) -> Title` |
 | `testdata/wwwroot/wazy/template-stdout.wasm` | component | 写真实 stdout（`wasi:cli/stdout` + `wasi:io/streams`） |
+| `testdata/wwwroot/wazy/template-batch.wasm` | component | 批量取数：`tf-root-json` / `tf-root-i64`（`Test_component_Batch`） |
 | `testdata/wwwroot/wazy/http-incoming.wasm` | component | Go/TinyGo 写的 `wasi:http/incoming-handler`（回 `method` + `path-with-query`），供 `ExecuteHTTP` |
 
 ## 沙箱与调优
@@ -234,10 +284,24 @@ w := &vweb_dynamic.Wazy{
 	Interpreter:           false,              // true 强制解释器引擎
 	ReadOnlyCache:         true,               // 仅 Wazy：只读编译缓存目录
 	CloseOnContextDone:    true,               // 仅 Wazy：ctx 取消即关闭实例
+	ReuseInstances:        true,               // 复用模块实例池（固定开销 ÷2，见下）
+	MaxIdleInstances:      8,                  // 池里保留的空闲实例数（0 = 默认 8）
+}
+
+z := &vweb_dynamic.Wazero{
+	CloseOnContextDone: false, // 默认：不为每次调用装 ctx 监听（快 10 倍，见下）
+	ReuseInstances:     true,  // 默认关闭；打开后固定开销 427 µs → 115 µs
 }
 ```
 
 - 编译缓存目录：`<rootPath>/.cache`（wazero / wazy 各占一个子目录，互不干扰）。
+- **取消语义**：`Wazero` 默认只在进入 `ExecuteContext` 时检查一次 ctx；要能掐死运行中的
+  guest（含死循环）必须打开 `CloseOnContextDone`——它会为每次调用装一个监听 goroutine，
+  实测空入口 97 µs → 1046 µs。`Wazy` 的引擎本身可中断，不需要这个开关。
+- **实例复用**：`ReuseInstances` 让每次 `Execute` 复用「已跑过 `_initialize`」的模块实例，
+  省掉每请求的实例化与 512 KiB 线性内存（实测 427 µs → 115 µs）；代价是 guest 的
+  包级变量与堆跨请求保留——页面必须是「点对象的纯函数」。`Parse` / `Close` 会销毁整池。
+  组件形态（component）不走实例池。
 - FS 挂载：core 形态把 `rootPath` 挂到 guest 的 `/`；组件形态用 `ComponentFS`，
   未设置时同样挂 `rootPath`。
 - `ComponentHTTP: true` 才会启用 `wasi:http`：
@@ -245,6 +309,7 @@ w := &vweb_dynamic.Wazy{
   guest 导出 `wasi:http/incoming-handler` 时用 `ExecuteHTTP`（= `http.Handler`）。
 - `ComponentInitialCWD` 只是 initial-cwd 标签，不授权访问；相对路径能否打开仍看挂载。
 - 组件形态的其余 WASI 细节走 `ComponentWASITweak`（见上文示例）。
+- 性能调优（批量取数、扁平参数、实例复用上限）见 [wasm-performance.md](wasm-performance.md)。
 
 ## 后端怎么选
 

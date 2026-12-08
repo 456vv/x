@@ -183,6 +183,21 @@ type Wazy struct {
 	//	  - in[1:] 传给 host.Call（应为可扁平类型；无额外参数时入口为 0 形参）
 	//	  - guest 用 tf_root_handle() 取点对象
 	RootAsFirstArg bool
+
+	// ReuseInstances 复用 WASM 模块实例（默认 false），语义与 Wazero.ReuseInstances
+	// 完全一致：池里放「已跑过 _initialize、带 witgo host」的实例，固定开销从
+	// ~140 µs 降到 ~60 µs（wazy 的实例化本来就比 wazero 便宜）。
+	//
+	// 隔离边界同样：宿主侧每请求清干净，guest 自己 的 package 级变量与堆会跨请求保留。
+	// 组件形态（component）不走这条路径——它每次 Execute 都要 component.Instantiate。
+	ReuseInstances bool
+
+	// MaxIdleInstances 池里最多保留多少个空闲实例（0 表示默认 8）。
+	MaxIdleInstances int
+
+	// pool 是当前这一代 runtime/compiled module 的实例池；nil 表示不复用。
+	// 受 mu 保护（Parse/Close 持写锁重建，Execute* 持读锁使用）。
+	pool *instancePool
 }
 
 // ComponentNetworkMode 是组件形态的网络策略，对应 Wazy.ComponentNetwork。
@@ -384,6 +399,14 @@ func (T *Wazy) parse(calcWasm []byte) error {
 	T.cache = cache
 	T.envTable = table
 	T.host = h
+
+	// 实例池属于这一代 runtime/compiled module：换代时必须重建，
+	// 旧池里的实例绑定的是旧 runtime，不能跨代复用。
+	if T.ReuseInstances {
+		T.pool = newInstancePool(T.MaxIdleInstances, T.makeInstance, T.dropInstance)
+	} else {
+		T.pool = nil
+	}
 	return nil
 }
 
@@ -458,46 +481,28 @@ func (T *Wazy) ExecuteContext(ctx context.Context, entryName string, out io.Writ
 		return errTemplateNotParse
 	}
 
-	fsConfig := wazy.NewFSConfig()
-	if T.rootPath != "" {
-		fsConfig = fsConfig.WithDirMount(filepath.Clean(T.rootPath), "/")
-	}
-
-	config := wazy.NewModuleConfig().
-		WithFSConfig(fsConfig).
-		WithName("").
-		// 关闭「实例化时自动调用 _start」，改由下面按 _initialize / _start 显式调用，
-		// 避免 command 模块的 _start 被实例化逻辑与入口调用各执行一次。
-		WithStartFunctions().
-		WithWalltime(func() (sec int64, nsec int32) {
-			t := time.Now()
-			return t.Unix(), int32(t.Nanosecond())
-		}, sys.ClockResolution(time.Microsecond.Nanoseconds())).
-		WithStdout(io.Discard).
-		WithStderr(io.Discard).
-		WithRandSource(rand.Reader).
-		WithArgs("vweb_dynamic")
-
-	mod, err := T.runtime.InstantiateModule(ctx, T.cm, config)
+	// 取实例：开了 ReuseInstances 就从池里复用，否则每次新建（旧行为）。
+	inst, err := T.acquireInstance(ctx)
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return fmt.Errorf("instantiate module cancelled: %w", ctxErr)
-		}
-		return fmt.Errorf("instantiate module: %w", err)
+		return err
 	}
-	// 用独立 ctx 关闭模块：请求 ctx 已取消时 mod.Close(ctx) 会立刻返回而不做清理。
-	defer mod.Close(context.Background())
-	// 清 witgo hostCache：mod 关闭后不删除会随 module 数量线性泄漏。
-	defer witgo.ReleaseHost(mod)
+	// ok 只有整条链路走通才置 true：出错/被取消的实例不进池。
+	ok := false
+	defer func() { T.releaseInstance(inst, ok) }()
+	mod, host := inst.mod, inst.host
 
-	// ctx 取消/超时即关闭本 Module（对齐 wazero 的
-	// WithCloseOnContextDone）。关闭后仍在跑的 guest 调用会立即失败，
-	// 卡在 host 函数里的调用则在 host 函数返回后立刻结束，不再继续执行 guest 代码。
+	// ctx 取消/超时即关闭本 Module（对齐 wazero 的 WithCloseOnContextDone）。
+	// 关闭后仍在跑的 guest 调用会立即失败，卡在 host 函数里的调用则在 host 函数
+	// 返回后立刻结束，不再继续执行 guest 代码。
+	// 注意：这里不能 stop 之后立刻归还实例——被关闭的模块由 release 判断
+	// IsClosed() 后销毁，不会进池。
 	stop := context.AfterFunc(ctx, func() {
 		_ = mod.Close(context.Background())
 	})
 	defer stop()
 
+	// 每请求状态清理。defer 顺序：这些比 releaseInstance 后注册、先执行，
+	// 所以实例回到池里时宿主侧状态已经是干净的。
 	if T.envTable != nil {
 		defer T.envTable.setErr(mod, nil)
 		defer T.envTable.releaseModule(mod)
@@ -512,44 +517,6 @@ func (T *Wazy) ExecuteContext(ctx context.Context, entryName string, out io.Writ
 				T.envTable.drop(rootHandle)
 			}()
 		}
-	}
-
-	// 优先调用 Component 风格的 _initialize；兼容旧 command 模块的 _start。
-	if initFn := mod.ExportedFunction("_initialize"); initFn != nil {
-		if _, cerr := initFn.Call(ctx); cerr != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return fmt.Errorf("call _initialize cancelled: %w", ctxErr)
-			}
-			return fmt.Errorf("failed to call _initialize: %w", cerr)
-		}
-	} else if startFn := mod.ExportedFunction("_start"); startFn != nil {
-		if _, cerr := startFn.Call(ctx); cerr != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return fmt.Errorf("call _start cancelled: %w", ctxErr)
-			}
-			if exitErr, ok := cerr.(*sys.ExitError); ok {
-				if exitErr.ExitCode() != 0 {
-					return fmt.Errorf("module _start exited with code %d: %w", exitErr.ExitCode(), cerr)
-				}
-				// code == 0：正常退出，继续执行入口函数
-			} else {
-				return fmt.Errorf("failed to call _start: %w", cerr)
-			}
-		}
-	}
-
-	// _start 里调用 proc_exit(0) 会关闭模块：此时再建 host / 调入口只会得到
-	// "模块未导出任何可识别的内存管理函数" 这种难懂的报错，这里提前给出明确原因。
-	// （command 风格 guest 的 main 已经跑完，无法再导出模板入口。）
-	if mod.IsClosed() {
-		return fmt.Errorf("module closed by proc_exit during _initialize/_start; "+
-			"command-style guest cannot export entry %q (build a wasip2 component/`_initialize` guest instead)",
-			entryname(entryName, T.pagePath))
-	}
-
-	host, err := witgo.NewHost(mod)
-	if err != nil {
-		return fmt.Errorf("new witgo host: %w", err)
 	}
 
 	// flatIn 决定哪些参数传给入口函数。
@@ -592,7 +559,113 @@ func (T *Wazy) ExecuteContext(ctx context.Context, entryName string, out io.Writ
 			return fmt.Errorf("write body: %w", werr)
 		}
 	}
+	ok = true
 	return nil
+}
+
+// acquireInstance 取一个可用实例：池里有就复用，否则新建。
+// 调用方必须持 T.mu 的读锁。
+func (T *Wazy) acquireInstance(ctx context.Context) (*wasmInstance, error) {
+	if T.pool != nil {
+		return T.pool.acquire(ctx)
+	}
+	return T.makeInstance(ctx)
+}
+
+// releaseInstance 归还/销毁实例：不复用时直接销毁。
+func (T *Wazy) releaseInstance(inst *wasmInstance, ok bool) {
+	if T.pool != nil {
+		T.pool.release(inst, ok)
+		return
+	}
+	T.dropInstance(inst)
+}
+
+// makeInstance 实例化一个模块：InstantiateModule → _initialize/_start → witgo host。
+// 池化路径下这一步每个实例只走一次，之后只复用 host.Call。
+func (T *Wazy) makeInstance(ctx context.Context) (*wasmInstance, error) {
+	fsConfig := wazy.NewFSConfig()
+	if T.rootPath != "" {
+		fsConfig = fsConfig.WithDirMount(filepath.Clean(T.rootPath), "/")
+	}
+
+	config := wazy.NewModuleConfig().
+		WithFSConfig(fsConfig).
+		WithName("").
+		// 关闭「实例化时自动调用 _start」，改由下面按 _initialize / _start 显式调用，
+		// 避免 command 模块的 _start 被实例化逻辑与入口调用各执行一次。
+		WithStartFunctions().
+		WithWalltime(func() (sec int64, nsec int32) {
+			t := time.Now()
+			return t.Unix(), int32(t.Nanosecond())
+		}, sys.ClockResolution(time.Microsecond.Nanoseconds())).
+		WithStdout(io.Discard).
+		WithStderr(io.Discard).
+		WithRandSource(rand.Reader).
+		WithArgs("vweb_dynamic")
+
+	mod, err := T.runtime.InstantiateModule(ctx, T.cm, config)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("instantiate module cancelled: %w", ctxErr)
+		}
+		return nil, fmt.Errorf("instantiate module: %w", err)
+	}
+
+	// 优先调用 Component 风格的 _initialize；兼容旧 command 模块的 _start。
+	if initFn := mod.ExportedFunction("_initialize"); initFn != nil {
+		if _, cerr := initFn.Call(ctx); cerr != nil {
+			_ = mod.Close(context.Background())
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, fmt.Errorf("call _initialize cancelled: %w", ctxErr)
+			}
+			return nil, fmt.Errorf("failed to call _initialize: %w", cerr)
+		}
+	} else if startFn := mod.ExportedFunction("_start"); startFn != nil {
+		if _, cerr := startFn.Call(ctx); cerr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				_ = mod.Close(context.Background())
+				return nil, fmt.Errorf("call _start cancelled: %w", ctxErr)
+			}
+			if exitErr, ok := cerr.(*sys.ExitError); ok && exitErr.ExitCode() == 0 {
+				// code == 0：正常退出，继续执行入口函数
+			} else if exitErr, ok := cerr.(*sys.ExitError); ok {
+				_ = mod.Close(context.Background())
+				return nil, fmt.Errorf("module _start exited with code %d: %w", exitErr.ExitCode(), cerr)
+			} else {
+				_ = mod.Close(context.Background())
+				return nil, fmt.Errorf("failed to call _start: %w", cerr)
+			}
+		}
+	}
+
+	// _start 里调用 proc_exit(0) 会关闭模块：此时再建 host / 调入口只会得到
+	// "模块未导出任何可识别的内存管理函数" 这种难懂的报错，这里提前给出明确原因。
+	// （command 风格 guest 的 main 已经跑完，无法再导出模板入口。）
+	if mod.IsClosed() {
+		_ = mod.Close(context.Background())
+		return nil, fmt.Errorf("module closed by proc_exit during _initialize/_start; "+
+			"command-style guest cannot export entry %q (build a wasip2 component/`_initialize` guest instead)",
+			entryname("", T.pagePath))
+	}
+
+	host, err := witgo.NewHost(mod)
+	if err != nil {
+		_ = mod.Close(context.Background())
+		return nil, fmt.Errorf("new witgo host: %w", err)
+	}
+	return &wasmInstance{mod: mod, host: host}, nil
+}
+
+// dropInstance 销毁一个实例：关闭模块并清 witgo host 缓存（否则随实例数线性泄漏）。
+func (T *Wazy) dropInstance(inst *wasmInstance) {
+	if inst == nil {
+		return
+	}
+	if mod, ok := inst.mod.(api.Module); ok {
+		witgo.ReleaseHost(mod)
+	}
+	_ = inst.mod.Close(context.Background())
 }
 
 // Close 关闭底层 Runtime 与编译缓存（幂等）。关闭后不应再调用 Execute。
@@ -608,6 +681,10 @@ func (T *Wazy) Close() error {
 // 先关 Runtime 是关键：否则 clear() 之后仍可能有 in-flight guest 访问失效句柄。
 func (T *Wazy) closeLocked() error {
 	var firstErr error
+	if T.pool != nil {
+		T.pool.closeAll()
+		T.pool = nil
+	}
 	if T.runtime != nil {
 		if err := T.runtime.Close(context.Background()); err != nil && firstErr == nil {
 			firstErr = err

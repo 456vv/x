@@ -62,7 +62,7 @@ pg.Execute("", &out)      // ✅ 靠文件头 // entryName=abc
 | `Ixgo` | 只做入口检查（`ExecuteContext` 开头 `ctx.Err()`） |
 | `Yaegi` | 入口检查 + `Eval` 期用 `ctx`；执行阶段不中断 |
 | `Yaegi2` | `plugin.Call(ctx, …)` 带 ctx；**只有安全模式且 `Options` 打开 `Cancel` 才真正中断**（`vm.ErrCanceled`） |
-| `Wazero` | `WithCloseOnContextDone(true)`：取消即关闭模块，挂起调用返回取消错误 |
+| `Wazero` | 默认只做入口检查（`ctx.Err()`）；打开 `Wazero.CloseOnContextDone` 才由运行时在每次调用上监听 ctx、中断 guest（含死循环），代价约 1 ms/次 |
 | `Wazy` | guest 循环始终可被 ctx 打断（无需配置）；`CloseOnContextDone=true` 再加"取消即关闭实例" |
 
 `Execute`（不带 ctx 的那个）会从 `in[0].(vweb.DotContexter)` 取 ctx——请求断开时想放弃渲染，
