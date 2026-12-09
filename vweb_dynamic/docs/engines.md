@@ -16,7 +16,21 @@
 
 ## Template
 
-**页面 = `text/template` 模板文本**，额外支持「语法块」写法。
+**页面 = 模板文本**（内置引擎 `internal/template`，是 `text/template` 的分支），额外支持
+「语法块」写法，以及下面这些标准库没有的扩展：
+
+| 扩展 | 写法 | 说明 |
+|---|---|---|
+| 多返回值 | `{{$a, $b := F}}`、`{{$a, $b = F}}` | 函数/方法可返回任意个值，按位置赋给多个变量；`(T, error)` 时非 nil 错误照旧中止执行 |
+| `{{loose}}` | 放在模板里 | 返回的 error 不再中止执行（作为最后一个值交给模板）；单值处遇到多值取第一个；声明变量数不严格校验 |
+| `{{return}}` | 放在模板里 | 结束**当前模板**的执行：被 `{{template}}` 调用时返回调用方，写在最外层则结束整个执行 |
+
+```tmpl
+{{$v, $err := .Lookup "key"}}          {{/* 取错误而不中止 */}}
+{{$q, $r := divmod 7 3}}               {{/* 两个返回值 */}}
+{{loose}}{{$v := .Lookup "key"}}       {{/* 错误被忽略，只取第一个值 */}}
+{{range .Items}}{{.}}{{return}}{{end}} {{/* 提前结束本模板 */}}
+```
 
 ```go
 var tp vweb_dynamic.Template
@@ -64,38 +78,73 @@ end
   - `range .` 会遍历各个参数；`Len .` 得到参数个数。
   - `Execute("", &out, dot)` → 单参数模板里取它要写 `{{.}}`；
 
-- `TemplateFunc` 里**签名不合法的函数会被跳过**（`Parse` 前过滤）：`text/template` 要求
-  「1 个返回值，或 2 个且第二个是 `error`」，所以默认表里的 `Recv`（`(T,bool)`）、
-  `Register`/`Delete`（0 返回值）在模板里是**未定义**的；`TrySend`/`Set` 之类 1 返回值的仍然可用。
-  其它引擎（解释器 / WASM）不受影响。
+- `TemplateFunc` **整表注入，不再按签名过滤**：引擎接受 0 个返回值（`Register`/`Delete`/`Send`…）、
+  1 个返回值，以及多返回值（`Recv`/`TryRecv` 的 `(T, bool)`）——多返回值用 `{{$a, $b := F}}` 接收，
+  写在单值处（如 `{{Recv .}}`）会报 `multiple-value in single-value context`。
 
 ### 运行期定义函数（`TemplateExtend`）
 
-`Execute` 会把 `&TemplateExtend{Template: t}` 注入 `in[0]` 的 `ctx`（key `"Template"`），
-于是可以「用模板定义函数、再在 Go 里调用」：
+`Execute` 会把一个 `*TemplateExtend` 注入 `in[0]` 的 `ctx`（key `TemplateContextKey`，值是字符串
+`"Template"`，因为模板只能传字符串）。于是可以「用模板定义函数、再在 Go 里调用」：
+
+```tmpl
+{{define "greet"}}Hello {{.Arg 0}}{{end}}
+{{define "add"}}{{.Result (Compute (.Arg 0) "+" (.Arg 1))}}{{end}}
+```
 
 ```go
 te, _ := ctx.Value("Template").(*vweb_dynamic.TemplateExtend) // ctx 来自 dot
-f, err := te.NewFunc("greet")   // 对应模板里的 {{define "greet"}}...{{end}}
-ret := te.Call(f, "World")      // 调用它，拿到 []any
-err = te.ExecuteTemplate(w, "greet", dot)
+f, err := te.Func("greet")                // 出错返回 error，不 panic
+out, err := f("World")                    // out = ["Hello World"]
+
+g, _ := te.Func("add")
+sum, _ := g(1, 2)                         // 调用了 Result，返回它写入的值：[3]
+
+// 也可以把模板注册回模板引擎，模板里直接按名字调用
+err = te.Register("greet")                // 之后 {{greet "Tom"}}
 ```
 
-这是 Template 引擎独有的能力（其它引擎的页面本身就是代码）。注意：
+`Register` 之所以能在运行期生效，是因为这个引擎**关掉了「函数必须已定义」的解析期校验**
+（`SkipFuncCheck`）：`{{greet "Tom"}}` 解析时放过，执行前被 `Register` 补上；真的没定义时，
+报错从解析期挪到执行期——`"nope" is not a defined function`。
 
-- 模板里要「拿到 ctx」需要能访问 dot 的 `Context`（即 dot 是 `*vweb.Dot` 且模板能取到它）；
-  仓库里对应的两个 `Test_TemplateExtend_*` 目前是**禁用**状态，注释里说明它依赖对
-  `text/template` 的补丁（`patch/` 目录，未包含在本仓库）。
-- 不依赖这个能力时，Template 引擎的上面的用法都可用。
+模板函数的点（dot）是 `*FuncArgs`：
+
+| 写法 | 含义 |
+|---|---|
+| `{{.Arg 0}}` | 第 0 个参数；越界直接报错（不再静默 nil / panic） |
+| `{{.Args}}` | 全部参数（`[]any`） |
+| `{{.NArg}}` | 参数个数 |
+| `{{.Result v}}` | 追加一个返回值；**没有调用过 Result 时，渲染出的文本就是唯一返回值** |
+| `{{.Result .Args}}` | 传单个 `[]any` 会展开，等价于「把参数原样返回」 |
+
+`Result` 的**最后一个值**是 `error` 且非 nil 时，它就是调用错误（与模板函数的 `(T, error)`
+约定一致），此时其它返回值被忽略；不是最后一个值时只是一个普通值：
+
+```tmpl
+{{define "check"}}{{.Result "ok" (Validate .)}}{{end}}   {{/* 校验失败 → f() 返回 error */}}
+```
+
+注意：
+
+- 模板里拿到句柄需要能访问 dot 的 `Context`（dot 是 `*vweb.Dot`）：`{{$t := .Context.Value "Template"}}`；
+  `Func` 返回的是函数值，模板里要用 `call` 调用：`{{$out := call $f "Tom"}}`（它的 error 结果
+  为 nil 时会被引擎丢掉，所以只接一个变量；想同时接 error 就写 `{{loose}}`）。
+- 不依赖这个能力时，Template 引擎上面的用法都可用。
 
 ### 模板函数
 
 每次 `Parse` 都会把当时的 `TemplateFunc` **全量注入**——所以新增函数在下次 `Parse` 后生效。
+运行期还可以用 `{{$t.Register "name"}}`（或 Go 侧 `te.Register`）补注册。
+
+解析期**不校验**「函数是否已定义」（`SkipFuncCheck`）：模板里可以先引用、执行前再补上；
+如果最终没定义，报错出现在**执行期**（`"nope" is not a defined function`），而不是解析期。
+代价是函数名拼错不再在 `Parse` 阶段暴露。
 
 ### 并发
 
 - `Parse` / `ParseFile` / `ParseText` / `SetPath` 写操作期间，不要并发 `Execute`。
-- 解析完成后，多 goroutine 并发 `Execute` 是安全的（读锁 + `text/template` 本身支持）。
+- 解析完成后，多 goroutine 并发 `Execute` 是安全的（读锁 + 模板引擎本身支持）。
 
 ---
 
@@ -145,19 +194,7 @@ func abc(in any) string {
 - **页面代码不要让 goroutine 逃逸出入口函数。** ixgo 把 `go` 语句编译成真正的 goroutine，
   而 `RunFunc` 不会等它结束：`Execute` 一返回 Interp 就归还池子，逃逸的 goroutine 会和
   下一个借到该 Interp 的请求并发读写同一份包级变量/函数表/icall 桩位。
-
-  `Parse*` 在 AST 阶段按 `p.GoroutinePolicy` 处理页面里的 `go` 语句：
-
-  ```go
-  p.GoroutinePolicy = vweb_dynamic.GoroutineReject // 零值，默认：返回 ErrPageGoroutine
-  p.GoroutinePolicy = vweb_dynamic.GoroutineWarn   // 只告警（log.Printf），照常解析
-  p.GoroutinePolicy = vweb_dynamic.GoroutineAllow  // 完全放行
-  ```
-
-  `GoroutineReject` 的错误带 `file:line:col`，可用 `errors.Is(err, ErrPageGoroutine)` 判断；
-  存量页面建议先上 `GoroutineWarn` 观察日志，确认页面在返回前 join 了所有 goroutine
-  （channel / WaitGroup）之后再切到 `GoroutineAllow` 或改回默认。未知取值按 `GoroutineReject` 处理。
-
+  
 ---
 
 ## Yaegi

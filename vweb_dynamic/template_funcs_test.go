@@ -6,10 +6,7 @@ import (
 	"testing"
 )
 
-// Test_Template_FuncMapFiltered 回归：默认 TemplateFunc 里有签名不被
-// text/template 接受的函数（Recv/TrySend/TryRecv 的第二个返回值是 bool，
-// Register/Set/Delete/Panic 是 0 返回值）。整表注入会让 Parse 直接 panic，
-// 所以 Template 引擎会过滤掉这些函数。
+// Test_Template_FuncMapFiltered 回归：默认 TemplateFunc 整表注入后，普通函数照常工作。
 func Test_Template_FuncMapFiltered(t *testing.T) {
 	var tp Template
 	if err := tp.ParseText("t", "len={{Len .}}"); err != nil {
@@ -25,20 +22,60 @@ func Test_Template_FuncMapFiltered(t *testing.T) {
 	}
 }
 
-// Test_Template_SkipsInvalidFuncs 校验被过滤的函数在模板里是"未定义"。
-// 只有签名不被 text/template 接受的才被过滤：
-//   - Recv 第二个返回值是 bool；
-//   - Register / Delete 是 0 返回值。
-//
-// 像 TrySend/Set（1 个返回值）仍然是可用的。
-func Test_Template_SkipsInvalidFuncs(t *testing.T) {
-	for _, name := range []string{"Recv", "Register", "Delete"} {
+// Test_Template_FuncSignatures 校验函数签名不再被过滤：0 返回值的函数
+// （Register / Delete / Send / Close …）可以直接调用，(T, bool) 形态
+// （Recv / TryRecv / TrySend）可以用多变量接收。
+func Test_Template_FuncSignatures(t *testing.T) {
+	t.Run("0 返回值", func(t *testing.T) {
 		var tp Template
-		err := tp.ParseText("t", "{{"+name+" .}}")
-		if err == nil || !strings.Contains(err.Error(), "not defined") {
-			t.Errorf("%s: err = %v, want \"not defined\"", name, err)
+		if err := tp.ParseText("t", `a{{Delete . "k"}}b`); err != nil {
+			t.Fatalf("parse: %v", err)
 		}
-	}
+		m := map[string]int{"k": 1, "v": 2}
+		var out bytes.Buffer
+		if err := tp.Execute("", &out, m); err != nil {
+			t.Fatalf("execute: %v", err)
+		}
+		if got, want := out.String(), "ab"; got != want {
+			t.Errorf("body = %q, want %q", got, want)
+		}
+		if _, ok := m["k"]; ok {
+			t.Errorf("Delete 未生效，map 仍有键 k：%v", m)
+		}
+	})
+
+	t.Run("多返回值", func(t *testing.T) {
+		ch := make(chan int, 1)
+		ch <- 7
+		close(ch)
+		var tp Template
+		if err := tp.ParseText("t", `{{$v, $ok := Recv .}}{{$v}}/{{$ok}}`); err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		var out bytes.Buffer
+		if err := tp.Execute("", &out, ch); err != nil {
+			t.Fatalf("execute: %v", err)
+		}
+		if got, want := out.String(), "7/true"; got != want {
+			t.Errorf("body = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("多返回值单变量是错误", func(t *testing.T) {
+		// 通道里先放值再关闭，避免 Recv 阻塞。
+		ch := make(chan int, 1)
+		ch <- 1
+		close(ch)
+		var tp Template
+		if err := tp.ParseText("t", `{{Recv .}}`); err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		var out bytes.Buffer
+		err := tp.Execute("", &out, ch)
+		if err == nil || !strings.Contains(err.Error(), "multiple-value") {
+			t.Errorf("err = %v, want \"multiple-value\"", err)
+		}
+	})
 }
 
 // Test_Template_DotIsArgs 说明模板点形状：Execute 的可变参数整体作为点，

@@ -10,10 +10,10 @@ import (
 	"reflect"
 	"strings"
 	"sync"
-	"text/template"
 
 	"github.com/456vv/vweb/v3"
 	"github.com/456vv/vweb/v3/builtin"
+	"github.com/456vv/x/vweb_dynamic/internal/template"
 	"github.com/goplus/ixgo"
 )
 
@@ -31,15 +31,15 @@ var (
 // ExtendPackage 扩展模板的包
 //
 //	name string				包名
-//	deputy map[string]any 	函数集
-func ExtendPackage(name string, deputy template.FuncMap) {
+//	deputy map[string]any 	函数集（text/template.FuncMap 与本包 TemplateFunc 均可直接传入）
+func ExtendPackage(name string, deputy map[string]any) {
 	fm := addFuncs(deputy)
 	dotPackageMu.Lock()
 	dotPackage[name] = fm
 	dotPackageMu.Unlock()
 }
 
-func addFuncs(funcMap template.FuncMap) template.FuncMap {
+func addFuncs(funcMap map[string]any) template.FuncMap {
 	m := make(template.FuncMap)
 	maps.Copy(m, funcMap)
 	return m
@@ -188,12 +188,16 @@ func (T *pkgTypedConsts) get() any {
 	return constant.Val(T.tc.Value)
 }
 
-// importPkg 根据包名导入并构建 template.FuncMap。
-// 结果会被缓存；并发安全；包不存在时返回空 FuncMap 并缓存，避免重复查找。
+// importPkg 根据包名导入并构建函数映射。
+// 结果会被缓存；并发安全；包不存在时返回空映射并缓存，避免重复查找。
 // 保持原有双重检查锁定；对空包名做快速返回，避免无意义查找。
-func importPkg(name string) template.FuncMap {
+//
+// 返回类型刻意用 map[string]any（不是 internal/template.FuncMap）：这个函数
+// 会出现在 TemplateFunc 里，Yaegi v2 会把它的签名打印进自动生成的 this 包
+// 声明桩，那里不能出现 internal 包（解释器按源码路径找不到它）。
+func importPkg(name string) map[string]any {
 	if name == "" {
-		return template.FuncMap{}
+		return map[string]any{}
 	}
 
 	// 快速路径：读锁检查缓存
@@ -252,7 +256,11 @@ func importPkg(name string) template.FuncMap {
 }
 
 // TemplateFunc 模板函数映射（可导出）。只读使用，初始化后不再修改，并发读安全。
-var TemplateFunc = template.FuncMap{
+//
+// 类型是 map[string]any，与 text/template.FuncMap 底层一致，两边可直接赋值/转换。
+// 引擎不再限制函数签名：0 个返回值（Register/Delete/Set/…）、多返回值
+// （Recv/TryRecv 的 (T, bool)）都可以注册，多返回值用 {{$a, $b := F}} 接收。
+var TemplateFunc = map[string]any{
 	"Import":         importPkg,
 	"ForMethod":      vweb.ForMethod,
 	"ForType":        vweb.ForType,

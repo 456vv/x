@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"strings"
 	"testing"
-	"text/template"
 
 	"github.com/456vv/vweb/v3"
+	"github.com/456vv/x/vweb_dynamic/internal/template"
 )
 
 func Test_templateHeader(t *testing.T) {
@@ -140,19 +140,18 @@ func Test_Template_loadTmpl(t *testing.T) {
 	}
 }
 
-func Test_TemplateExtend_NewFunc(t *testing.T) {
-	// 仅支持本地测试,需要替换text/template 中的文件，在本目录下的patch目录可以找到有关文件'
-	return
+func Test_TemplateExtend_Func(t *testing.T) {
+	// 模板里从 ctx 取到扩展句柄，再把它包装成函数值（函数值要用 call 调用）。
 	var shdt Template
-	err := shdt.ParseText("test", "{{define \"func\"}}123456{{end}}{{$t := .Context.Value \"Template\"}}{{$f := $t.NewFunc \"func\"}}{{print (NotError $f)}}")
-	if err != nil {
+	text := `{{define "func"}}123456{{end}}` +
+		`{{$t := .Context.Value "Template"}}{{$f := $t.Func "func"}}{{print (NotError $f)}}`
+	if err := shdt.ParseText("test", text); err != nil {
 		t.Fatal(err)
 	}
 	buf := bytes.NewBuffer(nil)
 	in := new(vweb.Dot)
 
-	err = shdt.Execute("", buf, in)
-	if err != nil {
+	if err := shdt.Execute("", buf, in); err != nil {
 		t.Fatal(err)
 	}
 	if buf.String() != "true" {
@@ -161,10 +160,9 @@ func Test_TemplateExtend_NewFunc(t *testing.T) {
 }
 
 func Test_TemplateExtend_Call(t *testing.T) {
-	// 仅支持本地测试,需要替换text/template 中的文件，在本目录下的patch目录可以找到有关文件
-	return
+	// 参数经 .Args 原样返回：Result 展开单个 []any，于是得到 6 个返回值。
 	text := `
-{{define "func"}}{{CallMethod . "Result" (.Args -1)}}{{end}}{{$t := .Context.Value "Template"}}{{$f := $t.NewFunc "func"}}{{$rets := $t.Call $f 1 2 3 4 5 6}}{{print $rets}}`
+{{define "func"}}{{CallMethod . "Result" .Args}}{{end}}{{$t := .Context.Value "Template"}}{{$f := $t.Func "func"}}{{$rets := call $f 1 2 3 4 5 6}}{{print $rets}}`
 
 	var shdt Template
 	if err := shdt.ParseText("test", text); err != nil {

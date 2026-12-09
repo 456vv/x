@@ -47,7 +47,7 @@ Close() error
 
 | 引擎 | 页面是什么 | 入口返回 | 运行时依赖 | 隔离能力 |
 |---|---|---|---|---|
-| [`Template`](docs/engines.md#template) | 模板文本（支持语法块） | 直接写 `out` | `text/template` | 无（能力由 FuncMap 决定） |
+| [`Template`](docs/engines.md#template) | 模板文本（支持语法块、多返回值、`{{loose}}`、`{{return}}`） | 直接写 `out` | 内置 `internal/template`（`text/template` 分支） | 无（能力由 FuncMap 决定） |
 | [`Ixgo`](docs/engines.md#ixgo) | Go 源码（Go+ 解释器） | `string`/`[]byte`/`io.Reader`/`Stringer` | `github.com/goplus/ixgo` | 无 |
 | [`Yaegi`](docs/engines.md#yaegi) | Go 源码（yaegi v1） | 同上 + `error` | `github.com/traefik/yaegi` | 无 |
 | [`Yaegi2`](docs/engines.md#yaegi2) | Go 包（yaegi v2，写盘后载入） | 同上 + `error` | `github.com/traefik/yaegi/v2` | **有**（`Yaegi2Host`） |

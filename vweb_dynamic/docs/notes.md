@@ -58,7 +58,7 @@ pg.Execute("", &out)      // ✅ 靠文件头 // entryName=abc
 
 | 引擎 | 行为 |
 |---|---|
-| `Template` | 只做入口检查，`text/template` 不检查取消 |
+| `Template` | 只做入口检查，模板引擎执行期不检查取消 |
 | `Ixgo` | 只做入口检查（`ExecuteContext` 开头 `ctx.Err()`） |
 | `Yaegi` | 入口检查 + `Eval` 期用 `ctx`；执行阶段不中断 |
 | `Yaegi2` | `plugin.Call(ctx, …)` 带 ctx；**只有安全模式且 `Options` 打开 `Cancel` 才真正中断**（`vm.ErrCanceled`） |

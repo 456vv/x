@@ -1,16 +1,20 @@
 # 导出 API 一览
 
-> 只列导出标识符。签名以源码/`pkg.go.dev` 为准，本文补充**可见行为**。
+> 只列导出标识符；个别必须说明的未导出细节（如注入用 key）会特别标注。签名以源码为准，
+> 本文补充**可见行为**。
 
 ## 包级
 
 ```go
 // 模板函数表（全局）。模板里直接用名字调用；Go 页面里 import "this" 后调用；
 // WASM 里通过 tf_lookup / tf_call 调用。
-var TemplateFunc template.FuncMap
+// 类型是 map[string]any，与 text/template.FuncMap 底层一致，两边可直接赋值/转换。
+// 函数签名不做过滤：0 个返回值、1 个、任意多个都可以（多返回值用 {{$a, $b := F}} 接）。
+var TemplateFunc map[string]any
 
 // 注册一个「包」（本质是往 TemplateFunc 里批量加函数，按键名覆盖）。
-func ExtendPackage(name string, deputy template.FuncMap)
+// deputy 可以直接传 text/template.FuncMap。
+func ExtendPackage(name string, deputy map[string]any)
 ```
 
 `errTemplateNotParse`（未 Parse 就 `Execute`）是内部错误，文本为
@@ -37,34 +41,101 @@ func (T *Template) SetPath(root, page string)
 func (T *Template) Parse(r io.Reader) error
 func (T *Template) ParseText(name, content string) error
 func (T *Template) ParseFile(path string) error
-func (T *Template) Execute(name string, out io.Writer, in ...any) error
-func (T *Template) ExecuteContext(ctx context.Context, name string, out io.Writer, in ...any) error
+func (T *Template) Execute(entryName string, out io.Writer, in ...any) error
+func (T *Template) ExecuteContext(ctx context.Context, entryName string, out io.Writer, in ...any) error
 func (T *Template) Close() error
 ```
 
-- `Execute` 忽略 `name`，执行解析时的整份模板。
+- `Execute` 忽略 `entryName`，执行解析时的整份模板。
 - `ParseText` 的 `name` 就是模板名；`ParseFile` 用文件名的 base。
+- **模板点 = `Execute` 的可变参数组成的 `[]any`**：单参数用 `{{.}}`，多参数用 `{{index . 0}}`。
+- 并发：`Parse*` / `SetPath` 是写操作，期间不要并发 `Execute`；解析完成后多 goroutine
+  并发 `Execute` 安全。
 
+### 引擎
+
+`internal/template`（`text/template` 的分支）。在标准语法之上：
+
+| 扩展 | 写法 | 说明 |
+|---|---|---|
+| 多返回值 | `{{$a, $b := F}}`、`{{$a, $b = F}}` | 函数/方法可返回任意个值，按位置赋给多个变量；尾部 `error` 非 nil 时照旧中止执行 |
+| `{{loose}}` | 放在模板里 | 返回的 error 不中止执行（作为最后一个值交给模板）；单值处遇到多值取第一个；声明变量数不严格校验 |
+| `{{return}}` | 放在模板里 | 结束**当前模板**的执行：被 `{{template}}` 调用时返回调用方，最外层则结束整个执行 |
+
+- 函数签名**不再过滤**：0 返回值（`Register`/`Delete`/`Send`…）、`(T, bool)`（`Recv`/`TryRecv`）
+  都能用；把多返回值写在单值处（如 `{{Recv .}}`）报
+  `multiple-value in single-value context`。
+- 解析期**不校验**函数是否已定义（`SkipFuncCheck`）：模板可以先引用，执行前再补上
+  （见 `Register`）；始终没定义时在执行期报 `"nope" is not a defined function`，而不是解析期。
+
+### 运行期定义函数（`TemplateExtend`）
+
+`Execute` 会把一个 `*TemplateExtend` 注入 `in[0]`（`vweb.DotContexter`）的 ctx。
+注入用的 key 是内部常量 `templateContextKey`，值就是字符串 `"Template"`（模板只能传字符串）：
+
+```tmpl
+{{$t := .Context.Value "Template"}}
+```
 ```go
-// TemplateExtend 通过 ctx（key "Template"）注入给页面代码，
-// 用于「用模板定义函数」。
-type TemplateExtend struct{ *template.Template }
-
-func (T *TemplateExtend) NewFunc(name string) (f func([]reflect.Value) []reflect.Value, err error)
-func (T *TemplateExtend) Call(f func([]reflect.Value) []reflect.Value, args ...any) []any
-func (T *TemplateExtend) ExecuteTemplate(out io.Writer, name string, in any) error
+te, _ := ctx.Value("Template").(*vweb_dynamic.TemplateExtend) // ctx 来自 dot
 ```
 
-```go
-// TemplateHeader 是文件头 // key=value 的解析结果；一般由 Parse 内部使用。
-type TemplateHeader struct {
-	EntryName             string
-	File                  []string
-	DelimLeft, DelimRight string
-}
+> 包内另有**未导出**的便利函数 `templateFrom(ctx) *TemplateExtend`（省掉类型断言）；
+> 外部代码请用上面的字符串取值。
 
-func (T *TemplateHeader) OpenFile(rootPath, pagePath string) (map[string]string, error)
+```go
+type TemplateExtend struct{ /* 未导出字段 */ }
+
+func (T *TemplateExtend) Defined(name string) bool
+func (T *TemplateExtend) Execute(name string, out io.Writer, in any) error
+func (T *TemplateExtend) Func(name string) (TemplateCall, error)
+func (T *TemplateExtend) Register(name string) error
+
+// TemplateCall 由模板定义出来的函数，可以直接在 Go 里调用。
+type TemplateCall func(args ...any) ([]any, error)
 ```
+
+| 方法 | 作用 |
+|---|---|
+| `Defined(name)` | 该名字的模板是否已定义 |
+| `Execute(name, out, in)` | 执行名为 `name` 的模板并写入 `out`（会顺带给 `in` 注入扩展句柄） |
+| `Func(name)` | 把模板包装成 Go 函数；模板未定义时返回 `template "x" not defined` |
+| `Register(name)` | 把模板注册成**同名模板函数**，之后模板里可直接写 `{{name .}}` |
+
+`Func` 返回的是普通 Go 函数值：Go 里直接 `f(args...)`，模板里要用 `call`：
+`{{$out := call $f "Tom"}}`（它的 error 结果在 nil 时会被引擎丢掉，所以只接一个变量；
+想同时接 error 就写 `{{loose}}`）。
+
+模板函数（`Func` 的返回值、以及 `Register` 后的调用）遵循同一套约定：
+
+| 情形 | 结果 |
+|---|---|
+| 模板没调用过 `.Result` | 渲染出的文本作为唯一返回值 |
+| 模板调用了 `.Result` | 返回它写入的值 |
+| `.Result` 的**最后一个值**是 `error` 且非 nil | 作为调用错误返回，其它返回值被忽略 |
+
+`Register` 之后从模板里调用（`{{name .}}`）时再压一层：一个返回值原样、多个返回值给
+`[]any`、没有返回值给 `nil`。
+
+模板函数的点（dot）是 `*FuncArgs`：
+
+```go
+type FuncArgs struct{ /* 未导出字段 */ }
+
+func (T *FuncArgs) Arg(i int) (any, error) // 0 基；越界报 "arg N out of range: …"
+func (T *FuncArgs) Args() []any
+func (T *FuncArgs) NArg() int
+func (T *FuncArgs) Result(out ...any)      // 追加返回值；传单个 []any 时展开
+```
+
+```tmpl
+{{define "greet"}}Hi {{.Arg 0}}{{end}}                          {{/* 渲染文本即返回值 */}}
+{{define "add"}}{{.Result (Compute (.Arg 0) "+" (.Arg 1))}}{{end}} {{/* → [3] */}}
+{{define "id"}}{{.Result .Args}}{{end}}                         {{/* 参数原样返回 */}}
+```
+
+> `Register` 能生效依赖上面「解析期不校验函数」这条：`{{greet "Tom"}}` 解析时放过、
+> 执行到它之前由 `Register` 补上。注册会覆盖同名函数（含 `TemplateFunc` 里的内置函数）。
 
 ## Ixgo
 
@@ -73,24 +144,7 @@ type Ixgo struct {
 	// 单个已解析页面同时执行的入口函数上限（每个快照的 Interp 池）。
 	// <=0 时取 GOMAXPROCS 并夹在 2..16。
 	MaxConcurrency int
-
-	// 页面里出现 go 语句时的处理方式，零值 GoroutineReject。
-	// 未知取值按 GoroutineReject 处理（fail closed）。
-	GoroutinePolicy GoroutinePolicy
 }
-
-// 三态：拒绝 / 只告警 / 放行。
-type GoroutinePolicy int
-
-const (
-	GoroutineReject GoroutinePolicy = iota // 零值，默认：Parse* 返回 ErrPageGoroutine
-	GoroutineWarn                          // log.Printf 告警，照常解析
-	GoroutineAllow                         // 完全放行
-)
-
-// Parse* 在页面（含 // file= 引入的文件）里发现 go 语句、且策略为 GoroutineReject
-// 时返回的错误，带 file:line:col。
-var ErrPageGoroutine = errors.New("vweb_dynamic: page source must not start goroutines")
 
 func (T *Ixgo) SetPath(root, page string)
 func (T *Ixgo) Parse(r io.Reader) error
@@ -135,10 +189,8 @@ func (T *Yaegi2) ParseText(name, content string) error
 func (T *Yaegi2) ParseFile(p string) error
 func (T *Yaegi2) Execute(entryName string, out io.Writer, in ...any) error
 func (T *Yaegi2) ExecuteContext(ctx context.Context, entryName string, out io.Writer, in ...any) error
+func (T *Yaegi2) AOTFallback() map[string]string // 本次 Parse 里「AOT 副本被放弃、改解释执行」的包与原因
 func (T *Yaegi2) Close() error
-
-// AOTFallback 返回因副本过期而退回默认模式的包（包名 -> 原因）。
-func (T *Yaegi2) AOTFallback() map[string]string
 ```
 
 > `Host` / `Native` / `Modes` 应在 `Parse` 之前设置，`Parse` 期间不要并发修改。
@@ -306,6 +358,11 @@ func (T *Wazy) ComponentInstanceExports(ctx context.Context) ([]string, error)
 |---|---|
 | `out writer is nil` | `Execute*` 传了 `nil` writer |
 | `the template has not been parsed yet` | 未 `Parse` 或已 `Close` 就 `Execute` |
+| `template "x" not defined` | `TemplateExtend.Func / Register / Execute` 指定的模板没定义 |
+| `"x" is not a defined function` | `Template` 页面上调用了不存在的函数（执行期，不是解析期） |
+| `multiple-value in single-value context` | 多返回值用在了只收一个值的地方（打印、管道中段、`if`/`range`、实参） |
+| `assignment mismatch: N variables but … returns M values` | `{{$a, $b := F}}` 的变量个数与返回值不符（`{{loose}}` 下允许多余的被丢弃） |
+| `arg N out of range: the template was called with M argument(s)` | 模板函数里 `.Arg N` 越界 |
 | `ErrPageGoroutine`（`errors.Is`） | `Ixgo.Parse*` 在页面源码里发现 `go` 语句，且 `GoroutinePolicy` 为 `GoroutineReject`（零值） |
 | `wazero 不支持 WebAssembly 组件模型（component）…` | `Wazero.Parse*` 收到 component |
 | `module closed by proc_exit during _initialize/_start …` | WASM 的 `_start` 里 `proc_exit(0)` 关闭了模块 |
