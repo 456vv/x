@@ -16,8 +16,8 @@ require (
 	github.com/456vv/x/sqltable v0.0.0-20261110121736-c4bdc0a4bdfe
 	github.com/456vv/x/ticker v0.0.0-20261110121736-c4bdc0a4bdfe
 	github.com/456vv/x/watch v0.0.0-20261110121736-c4bdc0a4bdfe
-	github.com/goplus/ixgo v1.2.10
-	github.com/goplus/reflectx v1.8.5
+	github.com/goplus/ixgo v1.2.11
+	github.com/goplus/reflectx v1.8.6
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/tidwall/gjson v1.20.7
 	github.com/tidwall/sjson v1.2.11

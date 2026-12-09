@@ -6,7 +6,7 @@ require (
 	github.com/456vv/vweb/v3 v3.5.5
 	github.com/456vv/x/igop_lib v0.0.0-20261208155139-a0bdacd8e86d
 	github.com/456vv/x/yaegi_lib v0.0.0-20261208155139-a0bdacd8e86d
-	github.com/goplus/ixgo v1.2.10
+	github.com/goplus/ixgo v1.2.11
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/issue9/assert/v4 v4.3.1
 	github.com/samyfodil/wazy v0.8.2
