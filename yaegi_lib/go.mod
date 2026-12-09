@@ -10,7 +10,7 @@ require (
 	github.com/456vv/verifycode v1.0.3
 	github.com/456vv/vforward/v2 v2.1.0
 	github.com/456vv/vmap/v2 v2.4.2
-	github.com/456vv/vweb/v3 v3.5.5
+	github.com/456vv/vweb/v3 v3.5.6
 	github.com/456vv/x/db v0.0.0-20261110121736-c4bdc0a4bdfe
 	github.com/456vv/x/smtp v0.0.0-20261110121736-c4bdc0a4bdfe
 	github.com/456vv/x/sqltable v0.0.0-20261110121736-c4bdc0a4bdfe
