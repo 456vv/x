@@ -31,6 +31,7 @@ func init() {
 			"github.com/456vv/vconnpool/v3": "vconnpool",
 			"github.com/456vv/vmap/v2":      "vmap",
 			"github.com/456vv/vweb/v3/internal/symlink": "symlink",
+			"github.com/456vv/vweb/v3/proxy":            "proxy",
 			"github.com/ugorji/go/codec":                "codec",
 			"golang.org/x/crypto/acme":                  "acme",
 			"golang.org/x/crypto/acme/autocert":         "autocert",
@@ -68,6 +69,7 @@ func init() {
 			"Doter":            reflect.TypeOf((*q.Doter)(nil)).Elem(),
 			"DynamicTemplater": reflect.TypeOf((*q.DynamicTemplater)(nil)).Elem(),
 			"Globaler":         reflect.TypeOf((*q.Globaler)(nil)).Elem(),
+			"HandleRouter":     reflect.TypeOf((*q.HandleRouter)(nil)).Elem(),
 			"PluginHTTP":       reflect.TypeOf((*q.PluginHTTP)(nil)).Elem(),
 			"PluginRPC":        reflect.TypeOf((*q.PluginRPC)(nil)).Elem(),
 			"Pluginer":         reflect.TypeOf((*q.Pluginer)(nil)).Elem(),
@@ -101,6 +103,7 @@ func init() {
 		Vars: map[string]reflect.Value{
 			"ConnContextKey":      reflect.ValueOf(&q.ConnContextKey),
 			"ListenerContextKey":  reflect.ValueOf(&q.ListenerContextKey),
+			"ModuleContextKey":    reflect.ValueOf(&q.ModuleContextKey),
 			"PluginContextKey":    reflect.ValueOf(&q.PluginContextKey),
 			"RouterContextKey":    reflect.ValueOf(&q.RouterContextKey),
 			"SiteContextKey":      reflect.ValueOf(&q.SiteContextKey),

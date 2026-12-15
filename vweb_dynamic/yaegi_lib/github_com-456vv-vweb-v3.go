@@ -30,6 +30,7 @@ func init() {
 		"GenerateRandomID":     reflect.ValueOf(vweb.GenerateRandomID),
 		"GenerateRandomString": reflect.ValueOf(vweb.GenerateRandomString),
 		"ListenerContextKey":   reflect.ValueOf(&vweb.ListenerContextKey).Elem(),
+		"ModuleContextKey":     reflect.ValueOf(&vweb.ModuleContextKey).Elem(),
 		"NewSitePool":          reflect.ValueOf(vweb.NewSitePool),
 		"PagePath":             reflect.ValueOf(vweb.PagePath),
 		"PluginContextKey":     reflect.ValueOf(&vweb.PluginContextKey).Elem(),
