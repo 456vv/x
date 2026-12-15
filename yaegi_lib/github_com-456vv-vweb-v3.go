@@ -54,6 +54,7 @@ func init() {
 		"Global":               reflect.ValueOf((*vweb.Global)(nil)),
 		"Globaler":             reflect.ValueOf((*vweb.Globaler)(nil)),
 		"HandleFunc":           reflect.ValueOf((*vweb.HandleFunc)(nil)),
+		"HandleRouter":         reflect.ValueOf((*vweb.HandleRouter)(nil)),
 		"PluginHTTP":           reflect.ValueOf((*vweb.PluginHTTP)(nil)),
 		"PluginHTTPClient":     reflect.ValueOf((*vweb.PluginHTTPClient)(nil)),
 		"PluginRPC":            reflect.ValueOf((*vweb.PluginRPC)(nil)),
@@ -78,6 +79,7 @@ func init() {
 		"_Doter":            reflect.ValueOf((*_github_com_456vv_vweb_v3_Doter)(nil)),
 		"_DynamicTemplater": reflect.ValueOf((*_github_com_456vv_vweb_v3_DynamicTemplater)(nil)),
 		"_Globaler":         reflect.ValueOf((*_github_com_456vv_vweb_v3_Globaler)(nil)),
+		"_HandleRouter":     reflect.ValueOf((*_github_com_456vv_vweb_v3_HandleRouter)(nil)),
 		"_PluginHTTP":       reflect.ValueOf((*_github_com_456vv_vweb_v3_PluginHTTP)(nil)),
 		"_PluginRPC":        reflect.ValueOf((*_github_com_456vv_vweb_v3_PluginRPC)(nil)),
 		"_Pluginer":         reflect.ValueOf((*_github_com_456vv_vweb_v3_Pluginer)(nil)),
@@ -155,16 +157,20 @@ func (W _github_com_456vv_vweb_v3_Doter) WithContext(ctx context.Context) { W.WW
 
 // _github_com_456vv_vweb_v3_DynamicTemplater is an interface wrapper for DynamicTemplater type
 type _github_com_456vv_vweb_v3_DynamicTemplater struct {
-	IValue   interface{}
-	WClose   func() error
-	WExecute func(name string, out io.Writer, dot ...any) error
-	WParse   func(r io.Reader) (err error)
-	WSetPath func(root string, page string)
+	IValue          interface{}
+	WClose          func() error
+	WExecute        func(name string, out io.Writer, dot ...any) error
+	WExecuteContext func(ctx context.Context, name string, out io.Writer, dot ...any) error
+	WParse          func(r io.Reader) (err error)
+	WSetPath        func(root string, page string)
 }
 
 func (W _github_com_456vv_vweb_v3_DynamicTemplater) Close() error { return W.WClose() }
 func (W _github_com_456vv_vweb_v3_DynamicTemplater) Execute(name string, out io.Writer, dot ...any) error {
 	return W.WExecute(name, out, dot...)
+}
+func (W _github_com_456vv_vweb_v3_DynamicTemplater) ExecuteContext(ctx context.Context, name string, out io.Writer, dot ...any) error {
+	return W.WExecuteContext(ctx, name, out, dot...)
 }
 func (W _github_com_456vv_vweb_v3_DynamicTemplater) Parse(r io.Reader) (err error) {
 	return W.WParse(r)
@@ -202,6 +208,24 @@ func (W _github_com_456vv_vweb_v3_Globaler) SetExpiredCall(key any, d time.Durat
 	W.WSetExpiredCall(key, d, f)
 }
 func (W _github_com_456vv_vweb_v3_Globaler) TTL(key any) (time.Duration, bool) { return W.WTTL(key) }
+
+// _github_com_456vv_vweb_v3_HandleRouter is an interface wrapper for HandleRouter type
+type _github_com_456vv_vweb_v3_HandleRouter struct {
+	IValue  interface{}
+	WDot    func(url string, handler ...func(vweb.Doter))
+	WFunc   func(url string, handler func(w http.ResponseWriter, r *http.Request))
+	WHandle func(url string, handler http.Handler)
+}
+
+func (W _github_com_456vv_vweb_v3_HandleRouter) Dot(url string, handler ...func(vweb.Doter)) {
+	W.WDot(url, handler...)
+}
+func (W _github_com_456vv_vweb_v3_HandleRouter) Func(url string, handler func(w http.ResponseWriter, r *http.Request)) {
+	W.WFunc(url, handler)
+}
+func (W _github_com_456vv_vweb_v3_HandleRouter) Handle(url string, handler http.Handler) {
+	W.WHandle(url, handler)
+}
 
 // _github_com_456vv_vweb_v3_PluginHTTP is an interface wrapper for PluginHTTP type
 type _github_com_456vv_vweb_v3_PluginHTTP struct {
@@ -295,17 +319,21 @@ func (W _github_com_456vv_vweb_v3_Responser) WriteString(a0 string) (int, error)
 
 // _github_com_456vv_vweb_v3_Router is an interface wrapper for Router type
 type _github_com_456vv_vweb_v3_Router struct {
-	IValue         interface{}
-	WHandleFunc    func(url string, handler func(w http.ResponseWriter, r *http.Request))
-	WHandleFuncDot func(url string, handler ...func(vweb.Doter))
-	WServeHTTP     func(w http.ResponseWriter, r *http.Request)
+	IValue     interface{}
+	WDot       func(url string, handler ...func(vweb.Doter))
+	WFunc      func(url string, handler func(w http.ResponseWriter, r *http.Request))
+	WHandle    func(url string, handler http.Handler)
+	WServeHTTP func(w http.ResponseWriter, r *http.Request)
 }
 
-func (W _github_com_456vv_vweb_v3_Router) HandleFunc(url string, handler func(w http.ResponseWriter, r *http.Request)) {
-	W.WHandleFunc(url, handler)
+func (W _github_com_456vv_vweb_v3_Router) Dot(url string, handler ...func(vweb.Doter)) {
+	W.WDot(url, handler...)
 }
-func (W _github_com_456vv_vweb_v3_Router) HandleFuncDot(url string, handler ...func(vweb.Doter)) {
-	W.WHandleFuncDot(url, handler...)
+func (W _github_com_456vv_vweb_v3_Router) Func(url string, handler func(w http.ResponseWriter, r *http.Request)) {
+	W.WFunc(url, handler)
+}
+func (W _github_com_456vv_vweb_v3_Router) Handle(url string, handler http.Handler) {
+	W.WHandle(url, handler)
 }
 func (W _github_com_456vv_vweb_v3_Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	W.WServeHTTP(w, r)

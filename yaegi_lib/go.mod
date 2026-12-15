@@ -10,14 +10,14 @@ require (
 	github.com/456vv/verifycode v1.0.3
 	github.com/456vv/vforward/v2 v2.1.0
 	github.com/456vv/vmap/v2 v2.4.2
-	github.com/456vv/vweb/v3 v3.5.6
-	github.com/456vv/x/db v0.0.0-20261110121736-c4bdc0a4bdfe
-	github.com/456vv/x/smtp v0.0.0-20261110121736-c4bdc0a4bdfe
-	github.com/456vv/x/sqltable v0.0.0-20261110121736-c4bdc0a4bdfe
-	github.com/456vv/x/ticker v0.0.0-20261110121736-c4bdc0a4bdfe
-	github.com/456vv/x/watch v0.0.0-20261110121736-c4bdc0a4bdfe
+	github.com/456vv/vweb/v3 v3.6.1
+	github.com/456vv/x/db v0.0.0-20261209052428-49693320888a
+	github.com/456vv/x/smtp v0.0.0-20261209052428-49693320888a
+	github.com/456vv/x/sqltable v0.0.0-20261209052428-49693320888a
+	github.com/456vv/x/ticker v0.0.0-20261209052428-49693320888a
+	github.com/456vv/x/watch v0.0.0-20261209052428-49693320888a
 	github.com/pelletier/go-toml/v2 v2.4.3
-	github.com/tidwall/gjson v1.20.7
-	github.com/tidwall/sjson v1.2.11
+	github.com/tidwall/gjson v1.21.3
+	github.com/tidwall/sjson v1.2.12
 	gopkg.in/yaml.v3 v3.0.1
 )
