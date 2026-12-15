@@ -24,7 +24,7 @@ import (
 	"unicode"
 
 	"github.com/456vv/vweb/v3"
-	"github.com/456vv/x/yaegi_lib"
+	"github.com/456vv/x/vweb_dynamic/yaegi_lib"
 	"github.com/traefik/yaegi/v2/vm"
 )
 

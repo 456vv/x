@@ -70,7 +70,7 @@ type Yaegi2Native struct {
 }
 
 // Yaegi2NativeFromExports 把 v1 的 interp.Exports（例如
-// github.com/456vv/x/yaegi_lib 的 Symbols）转成 v2 的原生符号表声明，
+// github.com/456vv/x/vweb_dynamic/yaegi_lib 的 Symbols）转成 v2 的原生符号表声明，
 // 可以直接赋给 Yaegi2.Native。
 //
 // key 是 yaegi extract 的约定 "import/path/pkgname"，值有三种形态：

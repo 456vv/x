@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 
 	"github.com/456vv/vweb/v3"
-	"github.com/456vv/x/yaegi_lib"
+	"github.com/456vv/x/vweb_dynamic/yaegi_lib"
 	"github.com/traefik/yaegi/interp"
 	"github.com/traefik/yaegi/stdlib"
 	"github.com/traefik/yaegi/stdlib/syscall"

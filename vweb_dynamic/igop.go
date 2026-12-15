@@ -19,7 +19,7 @@ import (
 	"sync/atomic"
 
 	"github.com/456vv/vweb/v3"
-	_ "github.com/456vv/x/igop_lib"
+	_ "github.com/456vv/x/vweb_dynamic/igop_lib"
 	"github.com/goplus/ixgo"
 	_ "github.com/goplus/ixgo/pkg" // 加入默认包
 	"golang.org/x/tools/go/ssa"
