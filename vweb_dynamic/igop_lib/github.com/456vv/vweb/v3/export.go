@@ -76,6 +76,7 @@ func init() {
 			"Responser":        reflect.TypeOf((*q.Responser)(nil)).Elem(),
 			"Router":           reflect.TypeOf((*q.Router)(nil)).Elem(),
 			"Sessioner":        reflect.TypeOf((*q.Sessioner)(nil)).Elem(),
+			"StaticStorager":   reflect.TypeOf((*q.StaticStorager)(nil)).Elem(),
 		},
 		NamedTypes: map[string]reflect.Type{
 			"Cookie":               reflect.TypeOf((*q.Cookie)(nil)).Elem(),

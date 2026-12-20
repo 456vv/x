@@ -73,6 +73,7 @@ func init() {
 		"Site":                 reflect.ValueOf((*vweb.Site)(nil)),
 		"SiteMan":              reflect.ValueOf((*vweb.SiteMan)(nil)),
 		"SitePool":             reflect.ValueOf((*vweb.SitePool)(nil)),
+		"StaticStorager":       reflect.ValueOf((*vweb.StaticStorager)(nil)),
 
 		// interface wrapper definitions
 		"_Cookier":          reflect.ValueOf((*_github_com_456vv_vweb_v3_Cookier)(nil)),
@@ -87,6 +88,7 @@ func init() {
 		"_Responser":        reflect.ValueOf((*_github_com_456vv_vweb_v3_Responser)(nil)),
 		"_Router":           reflect.ValueOf((*_github_com_456vv_vweb_v3_Router)(nil)),
 		"_Sessioner":        reflect.ValueOf((*_github_com_456vv_vweb_v3_Sessioner)(nil)),
+		"_StaticStorager":   reflect.ValueOf((*_github_com_456vv_vweb_v3_StaticStorager)(nil)),
 	}
 }
 
@@ -130,7 +132,7 @@ type _github_com_456vv_vweb_v3_Doter struct {
 	WRequestLimitSize func(l int64) *http.Request
 	WResponse         func() vweb.Responser
 	WRootDir          func(path string) string
-	WSaveStatic       func(path string) (wr io.WriteCloser, err error)
+	WSaveStatic       func(path string) (wr vweb.StaticStorager, err error)
 	WSession          func() vweb.Sessioner
 	WSwap             func() *vmap.Map
 	WWithContext      func(ctx context.Context)
@@ -149,7 +151,7 @@ func (W _github_com_456vv_vweb_v3_Doter) RequestLimitSize(l int64) *http.Request
 }
 func (W _github_com_456vv_vweb_v3_Doter) Response() vweb.Responser   { return W.WResponse() }
 func (W _github_com_456vv_vweb_v3_Doter) RootDir(path string) string { return W.WRootDir(path) }
-func (W _github_com_456vv_vweb_v3_Doter) SaveStatic(path string) (wr io.WriteCloser, err error) {
+func (W _github_com_456vv_vweb_v3_Doter) SaveStatic(path string) (wr vweb.StaticStorager, err error) {
 	return W.WSaveStatic(path)
 }
 func (W _github_com_456vv_vweb_v3_Doter) Session() vweb.Sessioner         { return W.WSession() }
@@ -377,3 +379,17 @@ func (W _github_com_456vv_vweb_v3_Sessioner) SetExpiredCall(key any, d time.Dura
 }
 func (W _github_com_456vv_vweb_v3_Sessioner) TTL(key any) (time.Duration, bool) { return W.WTTL(key) }
 func (W _github_com_456vv_vweb_v3_Sessioner) Token() string                     { return W.WToken() }
+
+// _github_com_456vv_vweb_v3_StaticStorager is an interface wrapper for StaticStorager type
+type _github_com_456vv_vweb_v3_StaticStorager struct {
+	IValue interface{}
+	WAbort func() error
+	WSave  func() error
+	WWrite func(p []byte) (n int, err error)
+}
+
+func (W _github_com_456vv_vweb_v3_StaticStorager) Abort() error { return W.WAbort() }
+func (W _github_com_456vv_vweb_v3_StaticStorager) Save() error  { return W.WSave() }
+func (W _github_com_456vv_vweb_v3_StaticStorager) Write(p []byte) (n int, err error) {
+	return W.WWrite(p)
+}
