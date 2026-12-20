@@ -1370,7 +1370,7 @@ func (p *yaegi2TypePrinter) kindTyp(t reflect.Type) (string, error) {
 			return "any", nil
 		}
 		var b strings.Builder
-		b.WriteString("interface {")
+		b.WriteString("interface {\n")
 		for i := 0; i < t.NumMethod(); i++ {
 			m := t.Method(i)
 			// 接口方法的 Method.Type 不含接收者，Method.Func 是零值。
@@ -1378,9 +1378,10 @@ func (p *yaegi2TypePrinter) kindTyp(t reflect.Type) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			b.WriteString(" " + m.Name + sig)
+			b.WriteString("\t" + m.Name + sig)
+			b.WriteString("\n")
 		}
-		b.WriteString(" }")
+		b.WriteString("}")
 		return b.String(), nil
 	case reflect.Struct:
 		// 字段必须按原生顺序、原生名字、原生类型逐个列出：VM 取字段是按
