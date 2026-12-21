@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"go/parser"
 	"go/token"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -109,12 +107,6 @@ func Test_Yaegi2_Native(t *testing.T) {
 	}
 	if got, want := buf.String(), "hello vweb2:80/a-b/7/x!/6/true"; got != want {
 		t.Errorf("got %q, want %q", got, want)
-	}
-
-	// 声明源码现在由内存 SourceProvider 提供，不再写站点 GoPath 目录。
-	stub := filepath.Join(root, "src", "example.com", "lib", yaegi2NativeStubFile)
-	if _, err := os.Stat(stub); !os.IsNotExist(err) {
-		t.Errorf("声明桩不应写盘: %v", err)
 	}
 
 	// 声明桩内容仍然必须与原生类型逐项对齐（生成器本身回归）。
@@ -267,61 +259,6 @@ func Test_Yaegi2_Native_FromExports(t *testing.T) {
 		t.Error("常量没有进 Vars 的副本")
 	} else if got := v.Elem().Interface().(lib.Config); got.Name != "const" {
 		t.Errorf("常量副本的值不对: %+v", got)
-	}
-}
-
-// Test_Yaegi2_Native_KeepsSource 目录里已有源码时：不生成、不覆盖声明桩。
-func Test_Yaegi2_Native_KeepsSource(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "src", "example.com", "lib")
-	if err := os.MkdirAll(dir, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	const real = "package lib\n\n// 真源码\n"
-	if err := os.WriteFile(filepath.Join(dir, "lib.go"), []byte(real), 0o666); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := yaegi2WriteNativeStub(root, yaegi2TestLibTable(), "lib"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, yaegi2NativeStubFile)); !os.IsNotExist(err) {
-		t.Errorf("已有源码时不应生成声明桩: %v", err)
-	}
-	if got, err := os.ReadFile(filepath.Join(dir, "lib.go")); err != nil || string(got) != real {
-		t.Errorf("真源码被改动: %q %v", got, err)
-	}
-}
-
-// Test_Yaegi2_Native_RefreshStub 符号表变了要重写声明桩（上次生成的桩不能被
-// 当成"已有源码"而跳过）。
-func Test_Yaegi2_Native_RefreshStub(t *testing.T) {
-	root := t.TempDir()
-	stub := filepath.Join(root, "src", "example.com", "lib", yaegi2NativeStubFile)
-
-	if err := yaegi2WriteNativeStub(root, yaegi2TestLibTable(), "lib"); err != nil {
-		t.Fatal(err)
-	}
-	first, err := os.ReadFile(stub)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// 追加一个函数后再生成：桩应当跟着变
-	table := yaegi2TestLibTable()
-	table.Funcs["Sum2"] = reflect.ValueOf(lib.Sum)
-	if err := yaegi2WriteNativeStub(root, table, "lib"); err != nil {
-		t.Fatal(err)
-	}
-	second, err := os.ReadFile(stub)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(first) == string(second) {
-		t.Error("符号表变了，声明桩却没有更新")
-	}
-	if !strings.Contains(string(second), "func Sum2(") {
-		t.Errorf("新的函数没有写进声明桩:\n%s", second)
 	}
 }
 

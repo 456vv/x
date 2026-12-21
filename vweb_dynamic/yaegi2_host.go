@@ -1,7 +1,24 @@
 package vweb_dynamic
 
+/*
+安全模式的本地实现：替代 github.com/traefik/yaegi/v2/host。
+
+不直接用 host 包的原因只有一个：host/host.go 为了"宿主忘不了 AOT 副本"这一件事
+import 了 github.com/traefik/yaegi/v2/aot/all，于是整个标准库与若干第三方库的
+AOT 副本被编进宿主（windows/amd64 实测约 +14MB），而本包真正用到 host 的只有
+两样东西——一套安全默认值（host.Options）和一次配置检查（host.Check）。两者都
+是 vm 公开 API 的薄封装，复制过来即可（yaegi v2 自己的 internal/noaottest 也是
+这么做的），AOT 副本改由使用者按需链接：
+
+	import _ "your/module/aot/github.com/foo/bar"
+
+一个也不 import 时 AOT 模式自动关闭，标准库用真实实现（代价见 yaegi2.go 顶部的
+注释与 Yaegi2.AOT）。
+*/
+
 import (
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"slices"
@@ -11,25 +28,6 @@ import (
 	"github.com/traefik/yaegi/v2/shims"
 	"github.com/traefik/yaegi/v2/vm"
 )
-
-/*
-安全模式的本地实现：替代 github.com/traefik/yaegi/v2/host。
-
-不直接用 host 包的原因只有一个：host/host.go 为了"宿主忘不了 AOT 副本"这一件事
-import 了 github.com/traefik/yaegi/v2/aot/all，于是整个标准库与若干第三方库的
-AOT 副本被编进宿主（windows/amd64 实测约 +14MB），而本包真正用到 host 的只有
-两样东西——一套安全默认值（host.Options）和一次配置检查（host.Check）。两者都
-是 vm 公开 API 的薄封装，复制过来即可（yaegi v2 自己的 internal/noaottest 也是
-这么做的），AOT 副本改由使用者按需链接。
-
-AOT 副本是编译进宿主的 Go 代码，不是运行期可载入的文件：cmd/aotgen 生成的包在
-init 里调 vm.RegisterAOT，所以"支持自己的 AOT"= 在宿主里 import 那些包：
-
-	import _ "your/module/aot/github.com/foo/bar"
-
-一个也不 import 时 AOT 模式自动关闭，标准库用真实实现（代价见 yaegi2.go 顶部的
-注释与 Yaegi2.AOT）。
-*/
 
 // 安全模式的上限，取值与 yaegi v2 host 包一致（host.Budget 等）。
 const (
@@ -52,9 +50,69 @@ const (
 	yaegi2HostLoadTimeout = 30 * time.Second
 )
 
+// Yaegi2Host 配置 Yaegi v2 的安全模式（本包的 Yaegi2HostOptions +
+// Yaegi2CheckOptions，等价于 yaegi v2 host 包但不需要 aot/all），
+// 用于运行不受信任的页面：载入期限制、资源上限、页面自己的环境变量副本。
+//
+// 零值即可用：全部取 Yaegi2HostOptions() 的安全默认值。与完全信任模式
+// （Yaegi2.Host 为 nil）相比，页面：
+//
+//   - 不能 import os/exec、plugin、net/http/cgi、go/build、go/importer、
+//     net/http/pprof、go/types，以及标准库的 internal 包；
+//   - import unsafe 与 syscall 需要 UseUnsafe（syscall 只给只读子集）；
+//   - os.Exit、log.Fatal* 不再结束宿主进程，而是 panic（可 recover）；
+//   - 有自己的环境变量副本：os.Setenv 只改自己的副本，os.Getenv 看不到
+//     没有传给它的变量（Env）；
+//   - 有 CPU（Budget/BudgetRate）、内存（MaxMemory）、goroutine
+//     （MaxGoroutines）、栈（MaxStack）、载入时间（LoadTimeout）上限：
+//     `for {}` 以 vm.ErrBudget 结束，不再拖死宿主；
+//   - 标准库按真实实现（native）执行，除非宿主注册了它的 AOT 副本
+//     （见 Yaegi2AOTCopies）。
+//
+// 它不改变页面包的生成、入口包装、this 模板函数包，也不改变
+// Execute/Close 的行为。
+type Yaegi2Host struct {
+	// Env 是页面可见的环境变量（"key=value"）。
+	// nil 表示一个也不给：页面里 os.Getenv 一律得到 ""（Yaegi2HostOptions 的
+	// 安全默认值）。要与 v1 一致用 Yaegi2HostEnv()（宿主全部环境变量）；
+	// 只放行需要的变量用 Yaegi2EnvFilter([]string{"FOO"}, []string{"OIDC_"})。
+	Env []string
+
+	// UseUnsafe 允许页面 import unsafe 与 syscall。syscall 只给只读子集：
+	// 进程号、用户/组、页大小、时间，以及它自己环境变量副本上的
+	// Getenv/Environ；其余系统调用在载入期被拒绝。
+	UseUnsafe bool
+
+	// Mounts 限定页面能按路径访问的目录（os、io/ioutil、path/filepath、
+	// os.DirFS、http.Dir、os.OpenRoot 的路径参数）；越界的路径返回
+	// fs.ErrPermission。nil 表示不限制目录（但页面拿不到宿主的文件描述符）。
+	Mounts []vm.Mount
+
+	// Stdout、Stderr 接收页面写到 os.Stdout、os.Stderr 的内容。
+	// nil 表示由 vm 给页面一份宿主文件的副本（与 yaegi 一致）。
+	Stdout io.Writer
+	Stderr io.Writer
+
+	// GoPanic 接收页面后台 goroutine 里的 panic，包括 vm.ErrBudget 与
+	// vm.ErrStackOverflow；nil 时由 vm 自己记录。
+	GoPanic func(r any)
+
+	// OnMissingEnv 在页面读取一个没有传给它的环境变量时被调用：只给变量名，
+	// 不给值，用于提示“页面读了 FOO，但 Env 里没有”。
+	OnMissingEnv func(name string)
+
+	// Options 在 Yaegi2HostOptions() 之上做最后的修改，用于设置上面没有列出
+	// 的选项（Sandbox、FileMapping、RecoverHandler，以及 Budget、MaxMemory
+	// 等上限的数值）。打开 Cancel 后，ExecuteContext 的 ctx 结束会中断页面
+	// 执行（返回 vm.ErrCanceled）。修改后的选项仍要过 Yaegi2CheckOptions：
+	// 例如把 Unrestricted 或 RealProcess 打开会让 Parse 直接失败
+	// （*Yaegi2CheckError）。
+	Options func(opts *vm.Options)
+}
+
 // Yaegi2HostOptions 返回安全模式的基准选项：与 yaegi v2 的 host.Options()
 // 逐字段相同，只是不 import host 包（因此不会把 aot/all 的 AOT 副本编进宿主），
-// 并且不预设 AOT——AOT 由 Yaegi2.AOT / Yaegi2.Host 决定，见 Yaegi2.AOT。
+// 并且不预设 AOT——AOT 由 Yaegi2.Host 与已注册的副本决定。
 //
 // 它给出：限制级 import（Unrestricted 关闭）、os/exec 变成返回错误
 // （vm.ExecMock）、os.Exit 与 log.Fatal* 变成 panic（PanicOnFatal）、
@@ -158,9 +216,9 @@ func (e *Yaegi2OptionError) Unwrap() error { return e.Err }
 // （host 的要求来自它自己 import 的 aot/all）。本包的设计是"副本按需注册"，
 // 没有副本时 AOT 自动退化为 native，因此不把"没有副本"当成配置错误。
 func Yaegi2CheckOptions(o vm.Options) error {
-	var errs []*Yaegi2OptionError
-	bad := func(option, format string, a ...any) {
-		errs = append(errs, &Yaegi2OptionError{Option: option, Reason: fmt.Sprintf(format, a...)})
+	var problems []*Yaegi2OptionError
+	bad := func(option, reason string) {
+		problems = append(problems, &Yaegi2OptionError{Option: option, Reason: reason})
 	}
 
 	if o.Unrestricted {
@@ -173,6 +231,7 @@ func Yaegi2CheckOptions(o vm.Options) error {
 		bad("Exec", "Exec is ExecReal: the page can run programs")
 	}
 
+	// 上限为零或负 = vm 眼里"不限制"。
 	type limit struct {
 		name string
 		off  bool
@@ -197,9 +256,10 @@ func Yaegi2CheckOptions(o vm.Options) error {
 	}
 	for _, l := range limits {
 		if l.off {
-			bad(l.name, "%s is 0 or negative: no limit", l.name)
+			bad(l.name, l.name+" is 0 or negative: no limit")
 		}
 	}
+
 	if o.BudgetRate <= 0 {
 		bad("BudgetRate", "BudgetRate is 0 or negative: Budget is a total per call, so a long response through the page (a stream) dies")
 	}
@@ -222,7 +282,7 @@ func Yaegi2CheckOptions(o vm.Options) error {
 		for _, p := range slices.Sorted(maps.Keys(o.Modes)) {
 			// 没有显式模式时，ModeFor 只给"注册了副本"的包 ModeAOT。
 			if o.Modes[p] == vm.ModeNative && p != "flag" && vm.ModeFor(nil, true, p) == vm.ModeAOT {
-				bad(fmt.Sprintf("Modes[%q]", p), "Modes[%q] is ModeNative, but %s has an AOT copy: the native package sees a value of the page without its methods, as in VM mode", p, p)
+				bad(fmt.Sprintf("Modes[%q]", p), fmt.Sprintf("Modes[%q] is ModeNative, but %s has an AOT copy: the native package sees a value of the page without its methods, as in VM mode", p, p))
 			}
 		}
 	}
@@ -233,10 +293,10 @@ func Yaegi2CheckOptions(o vm.Options) error {
 		bad("PanicOnFatal", "PanicOnFatal is off: a page that unlocks an unlocked mutex ends the host")
 	}
 
-	if len(errs) == 0 {
+	if len(problems) == 0 {
 		return nil
 	}
-	return &Yaegi2CheckError{Problems: errs}
+	return &Yaegi2CheckError{Problems: problems}
 }
 
 // yaegi2SetEnv 设置页面的环境变量：opts.Env，以及有 Sandbox 时的
@@ -314,8 +374,6 @@ func (T *Yaegi2) AOTFallback() map[string]string {
 		return nil
 	}
 	out := make(map[string]string, len(rt.plugin.M.AOTFallback))
-	for p, why := range rt.plugin.M.AOTFallback {
-		out[p] = why
-	}
+	maps.Copy(out, rt.plugin.M.AOTFallback)
 	return out
 }
