@@ -402,9 +402,9 @@ func (T *Yaegi2) parse(name string, src []byte) error {
 		return err
 	}
 
-	// 原生符号表提供的包（Yaegi2.Native）：注册符号表 + 生成声明桩，
+	// 原生符号表提供的包（Yaegi2.Native）：注册符号表 + 准备内存声明源码，
 	// 并得到这些包需要的 ModeNative。必须在载入页面之前完成。
-	nativeModes, err := T.prepareNative(goPath)
+	nativeModes, sourceProvider, err := T.prepareNative(goPath)
 	if err != nil {
 		return err
 	}
@@ -426,7 +426,7 @@ func (T *Yaegi2) parse(name string, src []byte) error {
 	}
 
 	aot := T.yaegi2AOT()
-	plugin, err := yaegi2Load(goPath, dir, pkgPath, T.Host, modes, aot)
+	plugin, err := yaegi2Load(goPath, dir, pkgPath, T.Host, modes, aot, sourceProvider)
 	if err != nil {
 		return err
 	}
@@ -696,8 +696,9 @@ func (T *Yaegi2) yaegi2AOT() bool {
 //
 // modes 是 Yaegi2.Native / Yaegi2.Modes 给出的额外载入模式；aot 是本次是否
 // 使用已注册的 AOT 副本（见 Yaegi2.yaegi2AOT）。
-func yaegi2Load(goPath, dir, pkgPath string, h *Yaegi2Host, modes map[string]vm.Mode, aot bool) (*vm.Plugin, error) {
-	opts := yaegi2Options(goPath, dir, h, modes, aot)
+func yaegi2Load(goPath, dir, pkgPath string, h *Yaegi2Host, modes map[string]vm.Mode, aot bool,
+	sourceProvider func(string) (string, []byte, bool)) (*vm.Plugin, error) {
+	opts := yaegi2Options(goPath, dir, h, modes, aot, sourceProvider)
 	if h != nil {
 		if err := Yaegi2CheckOptions(opts); err != nil {
 			return nil, err
@@ -720,7 +721,8 @@ func yaegi2Load(goPath, dir, pkgPath string, h *Yaegi2Host, modes map[string]vm.
 //
 // modes 里的条目追加在 this 之后（this 始终是 ModeNative，它没有 AOT 副本，
 // 原生包不受 AOT 模式影响）。
-func yaegi2Options(goPath, dir string, h *Yaegi2Host, modes map[string]vm.Mode, aot bool) vm.Options {
+func yaegi2Options(goPath, dir string, h *Yaegi2Host, modes map[string]vm.Mode, aot bool,
+	sourceProvider func(string) (string, []byte, bool)) vm.Options {
 	allModes := make(map[string]vm.Mode, len(modes)+1)
 	for p, m := range modes {
 		allModes[p] = m
@@ -740,6 +742,7 @@ func yaegi2Options(goPath, dir string, h *Yaegi2Host, modes map[string]vm.Mode, 
 			IgnoreUnusedExprs:           true,
 			IgnoreDuplicateDecls:        true,
 			IgnoreInconsistentVendoring: true,
+			SourceProvider:              sourceProvider,
 		}
 	}
 
@@ -749,6 +752,7 @@ func yaegi2Options(goPath, dir string, h *Yaegi2Host, modes map[string]vm.Mode, 
 	opts.Root = filepath.Join(goPath, "src")
 	opts.AOT = aot
 	opts.Modes = allModes
+	opts.SourceProvider = sourceProvider
 	opts.UseUnsafe = h.UseUnsafe
 	opts.Mounts = h.Mounts
 	opts.Stdout = h.Stdout
@@ -1071,8 +1075,9 @@ func yaegi2PkgBase(path string) string {
 
 // yaegi2TypePrinter 把 reflect.Type 打印成 Go 类型表达式，并收集需要的 import。
 type yaegi2TypePrinter struct {
-	imports map[string]string // import path -> 别名
-	used    map[string]string // 别名 -> import path
+	imports  map[string]string // import path -> 别名
+	used     map[string]string // 别名 -> import path
+	pkgNames map[string]string // import path -> 实际包名（reflect 类型前缀）
 	// selfs 是"目标包"的 import path 集合：这些包的类型打印成裸名字。
 	// 生成声明桩时，符号表里的类型可能来自宿主的包路径，与页面 import 的
 	// 路径不同，两个都要算作自己。
@@ -1082,6 +1087,11 @@ type yaegi2TypePrinter struct {
 	known   map[string]bool
 	forward map[string]bool
 	warns   []string // 打印过程中的降级说明（不可命名的类型等）
+
+	// available 报告某个 import path 是否已有源码/声明来源；返回 false
+	// 且 missing 非 nil 时，把外部类型收集起来，稍后生成最小占位声明包。
+	available func(string) bool
+	missing   *yaegi2PlaceholderSet
 }
 
 // warnf 记录一条降级说明。
@@ -1094,8 +1104,12 @@ func (p *yaegi2TypePrinter) alias(path string) string {
 	if a, ok := p.imports[path]; ok {
 		return a
 	}
+	name := p.pkgNames[path]
+	if name == "" {
+		name = yaegi2PkgBase(path)
+	}
 	var b strings.Builder
-	for _, r := range yaegi2PkgBase(path) {
+	for _, r := range name {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' {
 			b.WriteRune(r)
 		} else {
@@ -1203,6 +1217,20 @@ func (p *yaegi2TypePrinter) typ(t reflect.Type) (string, error) {
 					return "", fmt.Errorf("exported type %s is not in the table", name)
 				}
 				return name, nil
+			}
+			if n := yaegi2ReflectPkgName(t, name); n != "" {
+				if p.pkgNames == nil {
+					p.pkgNames = make(map[string]string)
+				}
+				p.pkgNames[pkg] = n
+			}
+			if p.available != nil && !p.available(pkg) {
+				if !token.IsExported(name) {
+					return "", fmt.Errorf("cannot name the unexported type %q", pkg+"."+name)
+				}
+				if p.missing != nil {
+					p.missing.add(pkg, p.pkgNames[pkg], name, t)
+				}
 			}
 			return p.alias(pkg) + "." + name, nil
 		}

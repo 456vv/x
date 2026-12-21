@@ -2,6 +2,8 @@ module github.com/456vv/x/vweb_dynamic
 
 go 1.26.0
 
+replace github.com/traefik/yaegi/v2 => ./third_party/yaegi_v2
+
 require (
 	github.com/456vv/vbody/v2 v2.2.1
 	github.com/456vv/vcipher v1.0.0
@@ -30,4 +32,25 @@ require (
 	golang.org/x/sys v0.51.0
 	golang.org/x/tools v0.54.0
 	gopkg.in/yaml.v3 v3.0.1
+)
+
+require (
+	github.com/456vv/vconn v1.4.6 // indirect
+	github.com/fsnotify/fsnotify v1.10.1 // indirect
+	github.com/golang/freetype v0.0.0-20170609003504-e2365dfdc4a0 // indirect
+	github.com/issue9/assert/v2 v2.3.2 // indirect
+	github.com/libp2p/go-reuseport v0.4.0 // indirect
+	github.com/mattn/go-sqlite3 v1.14.55 // indirect
+	github.com/tidwall/match v1.2.0 // indirect
+	github.com/tidwall/pretty v1.3.1 // indirect
+	github.com/ugorji/go/codec v1.3.2 // indirect
+	github.com/visualfc/funcval v0.1.5 // indirect
+	github.com/visualfc/gid v0.3.6 // indirect
+	github.com/visualfc/goembed v0.3.4 // indirect
+	github.com/visualfc/xtype v0.3.3 // indirect
+	golang.org/x/image v0.49.0 // indirect
+	golang.org/x/mod v0.44.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 )

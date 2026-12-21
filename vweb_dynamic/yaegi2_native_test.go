@@ -111,11 +111,16 @@ func Test_Yaegi2_Native(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 
-	// 声明桩应当已经生成，并且与原生类型逐项对齐
+	// 声明源码现在由内存 SourceProvider 提供，不再写站点 GoPath 目录。
 	stub := filepath.Join(root, "src", "example.com", "lib", yaegi2NativeStubFile)
-	src, err := os.ReadFile(stub)
+	if _, err := os.Stat(stub); !os.IsNotExist(err) {
+		t.Errorf("声明桩不应写盘: %v", err)
+	}
+
+	// 声明桩内容仍然必须与原生类型逐项对齐（生成器本身回归）。
+	src, warns, err := yaegi2GenNativeStub(yaegi2TestLibTable(), "lib")
 	if err != nil {
-		t.Fatalf("声明桩没有生成: %v", err)
+		t.Fatalf("gen stub: %v (warns=%v)", err, warns)
 	}
 	for _, want := range []string{
 		"package lib\n",
@@ -126,7 +131,7 @@ func Test_Yaegi2_Native(t *testing.T) {
 		"type Tags []string",
 		"func (x Tags) Join(string) string",
 		"type Handler func(string) string",
-		"type Namer interface{",
+		"type Namer interface {",
 		"var Debug bool",
 		"func Greet(a0 string) (string, error)",
 		"func Sum(a0 ...int) int",

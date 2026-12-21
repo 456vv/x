@@ -46,6 +46,208 @@ import (
 // 否则 go/build 会忽略它）。
 const yaegi2NativeStubFile = "zz_vweb_dynamic_native.go"
 
+// yaegi2PlaceholderStubFile 是历史版本写到站点目录的最小占位声明文件名。
+const yaegi2PlaceholderStubFile = "zz_vweb_dynamic_placeholder.go"
+
+// yaegi2PlaceholderSet 收集生成声明桩时遇到、但 GoPath 下没有源码的第三方
+// 类型。它们不会写盘，而是作为最小声明源码加入内存 SourceProvider（兼容兜底）。
+type yaegi2PlaceholderSet struct {
+	mu   sync.Mutex
+	pkgs map[string]*yaegi2PlaceholderPkg
+}
+
+type yaegi2PlaceholderPkg struct {
+	name  string
+	types map[string]reflect.Type
+}
+
+func newYaegi2PlaceholderSet() *yaegi2PlaceholderSet {
+	return &yaegi2PlaceholderSet{pkgs: make(map[string]*yaegi2PlaceholderPkg)}
+}
+
+func (s *yaegi2PlaceholderSet) add(path, pkgName, typeName string, t reflect.Type) {
+	if s == nil || path == "" || typeName == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pkg := s.pkgs[path]
+	if pkg == nil {
+		pkg = &yaegi2PlaceholderPkg{name: pkgName, types: make(map[string]reflect.Type)}
+		s.pkgs[path] = pkg
+	}
+	if pkg.name == "" {
+		pkg.name = pkgName
+	}
+	if _, ok := pkg.types[typeName]; !ok {
+		pkg.types[typeName] = t
+	}
+}
+
+// yaegi2ThirdPartyPath 判断 import path 是否可能来自第三方（标准库首段无域名点）。
+func yaegi2ThirdPartyPath(path string) bool {
+	first, _, _ := strings.Cut(path, "/")
+	return strings.Contains(first, ".")
+}
+
+// yaegi2PathHasRealSource 报告 GoPath 下该路径是否已有真实源码。
+// 忽略旧版本自动生成的声明桩/占位文件，避免它们挡住内存声明。
+func yaegi2PathHasRealSource(goPath, path string) bool {
+	if goPath == "" || path == "" {
+		return false
+	}
+	dir := filepath.Join(goPath, "src", filepath.FromSlash(path))
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") {
+			continue
+		}
+		switch e.Name() {
+		case yaegi2NativeStubFile, yaegi2PlaceholderStubFile:
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// yaegi2PlaceholderTypeDecl 为缺失的第三方类型生成最小声明。
+func yaegi2PlaceholderTypeDecl(name string, t reflect.Type) string {
+	if t == nil {
+		return "type " + name + " struct{}"
+	}
+	switch t.Kind() {
+	case reflect.Interface:
+		return "type " + name + " interface{}"
+	case reflect.Struct:
+		return "type " + name + " struct{}"
+	case reflect.Bool:
+		return "type " + name + " bool"
+	case reflect.Int:
+		return "type " + name + " int"
+	case reflect.Int8:
+		return "type " + name + " int8"
+	case reflect.Int16:
+		return "type " + name + " int16"
+	case reflect.Int32:
+		return "type " + name + " int32"
+	case reflect.Int64:
+		return "type " + name + " int64"
+	case reflect.Uint:
+		return "type " + name + " uint"
+	case reflect.Uint8:
+		return "type " + name + " uint8"
+	case reflect.Uint16:
+		return "type " + name + " uint16"
+	case reflect.Uint32:
+		return "type " + name + " uint32"
+	case reflect.Uint64:
+		return "type " + name + " uint64"
+	case reflect.Uintptr:
+		return "type " + name + " uintptr"
+	case reflect.Float32:
+		return "type " + name + " float32"
+	case reflect.Float64:
+		return "type " + name + " float64"
+	case reflect.Complex64:
+		return "type " + name + " complex64"
+	case reflect.Complex128:
+		return "type " + name + " complex128"
+	case reflect.String:
+		return "type " + name + " string"
+	case reflect.Slice:
+		return "type " + name + " []any"
+	case reflect.Array:
+		return "type " + name + " [" + strconv.Itoa(t.Len()) + "]any"
+	case reflect.Map:
+		return "type " + name + " map[any]any"
+	case reflect.Chan:
+		return "type " + name + " chan any"
+	case reflect.Func:
+		return "type " + name + " func()"
+	case reflect.Pointer:
+		return "type " + name + " *any"
+	}
+	return "type " + name + " struct{}"
+}
+
+// sources 返回 import path -> 最小占位声明源码（内存提供，不写盘）。
+func (s *yaegi2PlaceholderSet) sources() map[string]string {
+	out := make(map[string]string)
+	for _, path := range s.paths() {
+		if src, ok := s.source(path); ok {
+			out[path] = src
+		}
+	}
+	return out
+}
+
+// paths 返回已收集的 import path（有序）。
+func (s *yaegi2PlaceholderSet) paths() []string {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return yaegi2SortedKeys(s.pkgs)
+}
+
+// copy 返回某个占位包的副本（没有时返回 nil），渲染时就不用一直持锁。
+func (s *yaegi2PlaceholderSet) copy(path string) *yaegi2PlaceholderPkg {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pkg := s.pkgs[path]
+	if pkg == nil {
+		return nil
+	}
+	types := make(map[string]reflect.Type, len(pkg.types))
+	maps.Copy(types, pkg.types)
+	return &yaegi2PlaceholderPkg{name: pkg.name, types: types}
+}
+
+// source 返回某个 import path 的最小占位声明（没有时 ok 为 false）。
+func (s *yaegi2PlaceholderSet) source(path string) (string, bool) {
+	return yaegi2PlaceholderSource(path, s.copy(path))
+}
+
+// has 报告某个 import path 是否已经有占位声明。
+func (s *yaegi2PlaceholderSet) has(path string) bool {
+	pkg := s.copy(path)
+	return pkg != nil && len(pkg.types) > 0
+}
+
+// yaegi2PlaceholderSource 生成一个最小占位声明包的源码。
+func yaegi2PlaceholderSource(path string, pkg *yaegi2PlaceholderPkg) (string, bool) {
+	if pkg == nil || len(pkg.types) == 0 {
+		return "", false
+	}
+	name := pkg.name
+	if name == "" {
+		name = yaegi2Ident(yaegi2PkgBase(path))
+	}
+	var b strings.Builder
+	b.WriteString("// Code generated by vweb_dynamic for Yaegi v2. DO NOT EDIT.\n")
+	b.WriteString("//\n")
+	b.WriteString("// 最小占位声明：GoPath 下没有该第三方包的源码，仅用于类型检查。\n")
+	b.WriteString("// 页面不要直接使用该包的 API（没有真实的字段、方法和实现）。\n\n")
+	b.WriteString("package " + name + "\n\n")
+	for _, tn := range yaegi2SortedKeys(pkg.types) {
+		b.WriteString(yaegi2PlaceholderTypeDecl(tn, pkg.types[tn]) + "\n")
+	}
+	src, err := format.Source([]byte(b.String()))
+	if err != nil {
+		// 生成的声明都是最简单的形式，正常不会失败；保底使用原文。
+		src = []byte(b.String())
+	}
+	return string(src), true
+}
+
 // Yaegi2Native 声明一个"以原生符号表提供"的包。
 //
 // 页面可以像普通包一样 import 它，实际执行的是宿主注册的原生函数：
@@ -94,13 +296,27 @@ func Yaegi2NativeFromExports(exports map[string]map[string]reflect.Value) []*Yae
 		path, pkgName := key[:i], key[i+1:]
 
 		table := &vm.Package{
-			Path:  path,
-			Funcs: make(map[string]reflect.Value),
-			Types: make(map[string]reflect.Type),
-			Vars:  make(map[string]reflect.Value),
+			Path:     path,
+			Funcs:    make(map[string]reflect.Value),
+			Types:    make(map[string]reflect.Type),
+			Vars:     make(map[string]reflect.Value),
+			Wrappers: make(map[string]reflect.Type),
 		}
 		for _, name := range yaegi2SortedKeys(syms) {
 			v := syms[name]
+			// v1 的 yaegi_lib 把接口包装类型注册成 "_Doter"、" _Conn" 这类
+			// 下划线开头的符号。它们是 v2 Package.Wrappers 的输入，不是
+			// 页面可引用的导出类型：放进 Wrappers，并从 Types 中排除，避免
+			// 声明桩生成对 yaegi_lib 的 import。
+			if strings.HasPrefix(name, "_") {
+				if v.IsValid() && v.Kind() == reflect.Pointer && v.IsNil() &&
+					v.Type().Elem().Kind() == reflect.Struct {
+					if iface := strings.TrimPrefix(name, "_"); iface != "" {
+						table.Wrappers[iface] = v.Type().Elem()
+					}
+				}
+				continue
+			}
 			switch {
 			case !v.IsValid():
 				log.Printf("yaegi2: native export %s.%s: invalid value, skipped\n", path, name)
@@ -126,35 +342,93 @@ func Yaegi2NativeFromExports(exports map[string]map[string]reflect.Value) []*Yae
 // vm.RegisterNativePackage 是进程级全局的，同一个表不重复注册。
 var yaegi2NativeReg sync.Map
 
-// prepareNative 注册原生符号表、生成声明桩，返回这些包需要的载入模式。
-func (T *Yaegi2) prepareNative(goPath string) (map[string]vm.Mode, error) {
+// prepareNative 注册原生符号表，并返回载入模式与内存声明源码提供器。
+func (T *Yaegi2) prepareNative(goPath string) (map[string]vm.Mode, func(string) (string, []byte, bool), error) {
 	if len(T.Native) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
-	modes := make(map[string]vm.Mode, len(T.Native))
+	nativePaths := make(map[string]bool, len(T.Native))
 	for i, n := range T.Native {
 		if n == nil || n.Table == nil {
-			return nil, fmt.Errorf("yaegi2: Yaegi2.Native[%d]: nil table", i)
+			return nil, nil, fmt.Errorf("yaegi2: Yaegi2.Native[%d]: nil table", i)
 		}
-		p := n.Table
-		if p.Path == "" {
-			return nil, fmt.Errorf("yaegi2: Yaegi2.Native[%d]: table without Path", i)
+		if n.Table.Path == "" {
+			return nil, nil, fmt.Errorf("yaegi2: Yaegi2.Native[%d]: table without Path", i)
 		}
+		nativePaths[n.Table.Path] = true
+	}
+
+	placeholders := newYaegi2PlaceholderSet()
+	dynamicDecls := make(map[string]string)
+
+	available := func(path string) bool {
+		if nativePaths[path] || !yaegi2ThirdPartyPath(path) {
+			return true
+		}
+		if dynamicDecls[path] != "" || yaegi2DefaultPlaceholders.has(path) {
+			return true
+		}
+		return yaegi2PathHasRealSource(goPath, path)
+	}
+
+	register := func(p *vm.Package) {
 		if old, ok := yaegi2NativeReg.Load(p.Path); !ok || old.(*vm.Package) != p {
 			vm.RegisterNativePackage(p)
 			yaegi2NativeReg.Store(p.Path, p)
 		}
+	}
 
+	modes := make(map[string]vm.Mode, len(T.Native))
+	for _, n := range T.Native {
+		p := n.Table
+		// 默认原生库的声明按需生成：provider 里用到哪个包才调 yaegi2DefaultDecl，
+		// 这里不为页面没 import 的包付生成代价。宿主自己注册的表（含给默认库
+		// 某个 path 换了一张表的情况）仍然在这里按当前站点生成。
+		if def := yaegi2DefaultNatives[p.Path]; def != nil && def.Table == p {
+			register(p)
+			modes[p.Path] = vm.ModeNative
+			continue
+		}
 		name := n.Name
 		if name == "" {
 			name = yaegi2NativePkgName(p)
 		}
-		if err := yaegi2WriteNativeStub(goPath, p, name); err != nil {
-			return nil, err
+		s, warns, err := yaegi2GenNativeStubWith(p, name, available, placeholders)
+		for _, w := range warns {
+			log.Printf("yaegi2: native %s: %s\n", p.Path, w)
 		}
+		if err != nil {
+			return nil, nil, err
+		}
+		dynamicDecls[p.Path] = s
+		register(p)
 		modes[p.Path] = vm.ModeNative
 	}
-	return modes, nil
+
+	for path, src := range placeholders.sources() {
+		if dynamicDecls[path] == "" {
+			dynamicDecls[path] = src
+		}
+	}
+
+	provider := func(path string) (string, []byte, bool) {
+		if yaegi2PathHasRealSource(goPath, path) {
+			return "", nil, false
+		}
+		if s, ok := dynamicDecls[path]; ok {
+			return "", []byte(s), true
+		}
+		// 默认原生库：用到哪个包生成哪个（结果与 GoPath 无关，进程内缓存）。
+		if s, ok := yaegi2DefaultDecl(path); ok {
+			return "", []byte(s), true
+		}
+		// 默认库声明里引用到、GoPath 下又没有源码的第三方类型：最小占位声明。
+		if s, ok := yaegi2DefaultPlaceholders.source(path); ok {
+			return "", []byte(s), true
+		}
+		return "", nil, false
+	}
+	return modes, provider, nil
 }
 
 // yaegi2NativePkgName 推断包的源码名（不是 import path）。
@@ -286,8 +560,8 @@ func yaegi2WriteNativeStub(goPath string, p *vm.Package, pkgName string) error {
 			if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") {
 				continue
 			}
-			if e.Name() == yaegi2NativeStubFile {
-				continue // 本包上次生成的桩，可以重写
+			if e.Name() == yaegi2NativeStubFile || e.Name() == yaegi2PlaceholderStubFile {
+				continue // 本包上次生成的桩/占位，可以重写
 			}
 			// 已有真源码：让类型检查看真的，运行期照样走原生表。
 			return nil
@@ -328,16 +602,24 @@ func yaegi2SelfPaths(p *vm.Package) map[string]bool {
 
 // yaegi2GenNativeStub 由原生符号表生成声明桩源码。
 func yaegi2GenNativeStub(p *vm.Package, pkgName string) (string, []string, error) {
+	return yaegi2GenNativeStubWith(p, pkgName, nil, nil)
+}
+
+func yaegi2GenNativeStubWith(p *vm.Package, pkgName string,
+	available func(string) bool, missing *yaegi2PlaceholderSet) (string, []string, error) {
 	known := make(map[string]bool, len(p.Types))
 	for name := range p.Types {
 		known[name] = true
 	}
 	pr := &yaegi2TypePrinter{
-		selfs:   yaegi2SelfPaths(p),
-		known:   known,
-		forward: make(map[string]bool),
-		imports: make(map[string]string),
-		used:    make(map[string]string),
+		selfs:     yaegi2SelfPaths(p),
+		known:     known,
+		forward:   make(map[string]bool),
+		imports:   make(map[string]string),
+		used:      make(map[string]string),
+		pkgNames:  make(map[string]string),
+		available: available,
+		missing:   missing,
 	}
 	var decls, warns []string
 
