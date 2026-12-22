@@ -1,6 +1,6 @@
 module github.com/456vv/x/vweb_dynamic
 
-go 1.26.0
+go 1.27.0
 
 replace github.com/traefik/yaegi/v2 => github.com/456vv/x/yaegi_v2/v2 v2.0.0-20261221135156-42273a740234
 
@@ -12,7 +12,7 @@ require (
 	github.com/456vv/verifycode v1.0.3
 	github.com/456vv/vforward/v2 v2.1.0
 	github.com/456vv/vmap/v2 v2.4.2
-	github.com/456vv/vweb/v3 v3.6.10
+	github.com/456vv/vweb/v3 v3.6.11
 	github.com/456vv/x/db v0.0.0-20261221135156-42273a740234
 	github.com/456vv/x/smtp v0.0.0-20261221135156-42273a740234
 	github.com/456vv/x/sqltable v0.0.0-20261221135156-42273a740234

@@ -9,6 +9,17 @@
 go get github.com/456vv/x/vweb_dynamic
 ```
 
+下游（引用本模块的工程）还要在自己的 `go.mod` 里加一行 `replace`，然后 `go mod tidy`——
+`Yaegi2` 引擎用的是改过的 yaegi v2 fork，而 `replace` 只在主模块生效、不会传递：
+
+```
+replace github.com/traefik/yaegi/v2 => github.com/456vv/x/yaegi_v2/v2 v2.0.0-20261221135156-42273a740234
+```
+
+不加这行会拉到官方 `github.com/traefik/yaegi/v2 v2.0.2`，构建报 `unknown field SourceProvider in struct literal of type vm.Options`。
+（fork 的 `go.mod` 保留了原模块路径 `github.com/traefik/yaegi/v2`，所以必须经 `replace` 映射，
+不能直接 `require github.com/456vv/x/yaegi_v2/v2`；用 `go.work` 时这行可以写在 `go.work` 里。）
+
 要求 Go 1.26+。
 
 ## 通用模型（六步）

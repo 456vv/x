@@ -63,6 +63,17 @@ Close() error
 go get github.com/456vv/x/vweb_dynamic
 ```
 
+> **下游项目（引用本模块的工程）要在自己的 `go.mod` 里加一行 `replace`**：`Yaegi2` 引擎依赖改过的
+> yaegi v2 fork，而 Go 的 `replace` 只在主模块生效、不会随依赖传递。加完再 `go mod tidy`：
+>
+> ```
+> replace github.com/traefik/yaegi/v2 => github.com/456vv/x/yaegi_v2/v2 v2.0.0-20261221135156-42273a740234
+> ```
+>
+> 不加这行会去拉官方 `github.com/traefik/yaegi/v2 v2.0.2`，构建报 `unknown field SourceProvider in struct literal of type vm.Options` 之类的错
+> （fork 保留了原模块路径 `github.com/traefik/yaegi/v2`，所以只能经 `replace` 映射，不能直接 `go get github.com/456vv/x/yaegi_v2/v2`）。
+> 用 `go.work` 的话，这一行写在 `go.work` 里也行。
+
 **① 模板引擎**（页面就是模板）：
 
 ```go

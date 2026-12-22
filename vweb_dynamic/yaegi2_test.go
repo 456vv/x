@@ -88,6 +88,26 @@ func Test_Yaegi2(t *testing.T) {
 	}
 }
 
+func Test_Yaegi2_1(t *testing.T) {
+	root := yaegi2TestRoot(t)
+
+	yaegi := &Yaegi2{}
+	defer yaegi.Close()
+	yaegi.SetPath(root, "yagei/2.go")
+
+	if err := yaegi.ParseFile(filepath.Join(yaegi.rootPath, yaegi.pagePath)); err != nil {
+		t.Fatal(err)
+	}
+
+	buf := bytes.NewBuffer(nil)
+	if err := yaegi.Execute("", buf, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := buf.String(), "xxxx"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 // Test_Yaegi2_ParseText 内存页面：标头 entryName、模板函数、返回 (string, error)。
 func Test_Yaegi2_ParseText(t *testing.T) {
 	yaegi := &Yaegi2{}
